@@ -37,7 +37,7 @@ Specific rules:
 - **No `get_` prefix** on getters: `finding.severity()`, not `finding.get_severity()`.
 - **Conversion prefixes**: `as_` (cheap, borrowed), `to_` (expensive or owned), `into_` (consumes self).
 - **Iterators**: `iter()`, `iter_mut()`, `into_iter()`.
-- **Rule IDs** are `FAMILY-NNN` (`SEC-001`, `LLM-003`), where the family is SEC, INJ, WEB, LLM, AGT, PRM, CICD or SLOP. They are part of the public API. Never reuse a removed ID.
+- **Rule IDs** are `FAMILY-NNN` (`SEC-001`, `LLM-003`), where the family is SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD or SLOP. They are part of the public API. Never reuse a removed ID.
 - Name things after what they mean in the domain (`Finding`, `Rule`, `Span`), not after how they're built (`Data`, `Manager`, `Helper`).
 - Keep word order consistent: if it's `ParseError`, the next one is `ConfigError`, not `ErrorConfig`.
 
