@@ -1,5 +1,133 @@
 # dewtrap
+
 Fast, fully local code scanner for AI-era codebases. Catches prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code. One Rust binary, no network. Outputs SARIF and a fix plan an AI agent can turn into a PR.
 
+dewtrap catches bugs before they land: a deterministic, offline scanner for code that calls LLMs, runs agents and builds prompts.
 
-Sundew catches bugs before they land: a deterministic, offline scanner for code that calls LLMs, runs agents and builds prompts.
+- **Local.** One static binary. It never opens a network connection and never runs the code it scans.
+- **Diff-aware.** In a hook it reads only what you are committing or pushing, and reports only the lines you added.
+- **Fast.** One regex-set pass per file, all files in parallel. A full scan of [LangChain](https://github.com/langchain-ai/langchain) (3,314 files, 438K lines of Python) takes about 0.13 s on 2 cores.
+- **Built for AI code.** Rules for LLM output reaching `eval`/SQL/HTML, user text in system prompts, agents with shell tools or disabled permission checks, hidden Unicode in prompt and rules files, and GitHub Actions script injection.
+
+## Install
+
+```sh
+cargo install --git https://github.com/yairlavy/dewtrap dewtrap
+```
+
+## Use
+
+```sh
+dewtrap scan                      # the current directory (honors .gitignore and .dewtrapignore)
+dewtrap scan --staged             # only what the next commit records, only added lines
+dewtrap scan --diff origin/main   # only lines added on this branch
+dewtrap scan --format sarif -o dewtrap.sarif
+dewtrap scan --format md -o FIXPLAN.md   # a checklist to paste into an AI coding agent
+dewtrap rules                     # list rules
+dewtrap explain LLM-001           # why it matters, how to fix, examples
+```
+
+Exit codes: `0` clean, `1` a finding at or above `--fail-on` (default `P1`), `2` tool error.
+
+### Before every commit and push
+
+```sh
+dewtrap hook install --pre-push
+```
+
+This installs a `pre-commit` hook running `dewtrap scan --staged` and a `pre-push` hook running `dewtrap scan --diff @{push}`. The [pre-commit](https://pre-commit.com) framework works too:
+
+```yaml
+repos:
+  - repo: https://github.com/yairlavy/dewtrap
+    rev: main
+    hooks:
+      - id: dewtrap
+```
+
+### Existing repos: baseline
+
+```sh
+dewtrap scan --write-baseline .dewtrap-baseline   # record today's findings
+dewtrap scan --baseline .dewtrap-baseline         # report only new ones
+```
+
+A baselined secret is still a leaked secret: rotate it.
+
+### Silencing one line
+
+```python
+result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
+```
+
+## Claude Code
+
+`.claude/` ships skills and subagents you can copy into any repo: `/dewtrap-scan`, `/dewtrap-fix`, `/dewtrap-setup`, `/secure-code-review`, plus `dewtrap-reviewer` (read-only), `dewtrap-fixer` and `rule-author`. See [docs/claude-code-integration.md](docs/claude-code-integration.md), including hooks that rescan every file Claude edits.
+
+## Rules
+
+| ID | Severity | Finds |
+|---|---|---|
+| `SEC-001` | P0 | AWS access key ID in source |
+| `SEC-002` | P0 | Private key in source |
+| `SEC-003` | P0 | LLM provider API key (OpenAI/Anthropic style) in source |
+| `SEC-004` | P0 | GitHub token in source |
+| `SEC-005` | P0 | Slack token in source |
+| `SEC-006` | P1 | Hard-coded credential (entropy-checked) |
+| `INJ-001` | P1 | SQL built with string formatting (Python) |
+| `INJ-002` | P1 | SQL built with template string or concatenation (JS/TS) |
+| `INJ-003` | P1 | Shell command built from data (Python) |
+| `INJ-004` | P1 | Shell command built from data (JS/TS) |
+| `INJ-005` | P1 | eval/exec on a non-literal (Python) |
+| `INJ-006` | P1 | eval or new Function on data (JS/TS) |
+| `INJ-007` | P1 | Unsafe deserialization |
+| `INJ-008` | P2 | torch.load without weights_only=True |
+| `INJ-009` | P2 | HTML sink without sanitizing |
+| `INJ-010` | P1 | File path or URL taken straight from the request (Python) |
+| `INJ-011` | P1 | File path or URL taken straight from the request (JS/TS) |
+| `INJ-012` | P1 | Request data echoed into the response |
+| `INJ-013` | P2 | Redirect target taken from the request |
+| `WEB-001` | P2 | TLS certificate check disabled |
+| `WEB-002` | P3 | Debug mode enabled |
+| `WEB-003` | P1 | Password hashed with a fast hash |
+| `WEB-004` | P2 | CORS allows every origin |
+| `WEB-005` | P1 | JWT signature not verified |
+| `LLM-001` | P0 | LLM output executed as code or shell |
+| `LLM-002` | P0 | LLM output used as a SQL query |
+| `LLM-003` | P1 | LLM output rendered as HTML |
+| `LLM-004` | P2 | Variable data interpolated into the system prompt |
+| `LLM-005` | P3 | Model pinned to a moving alias |
+| `AGT-001` | P1 | Agent given a shell or code-execution tool |
+| `AGT-002` | P1 | Agent runs with permission checks turned off |
+| `PRM-001` | P0 | Hidden bidirectional or tag Unicode character |
+| `PRM-002` | P2 | Zero-width character |
+| `CICD-001` | P2 | Action not pinned to a commit SHA |
+| `CICD-002` | P2 | pull_request_target trigger |
+| `CICD-003` | P1 | Workflow token has write-all permissions |
+| `CICD-004` | P1 | Untrusted event text expanded in the workflow |
+| `SLOP-001` | P3 | TODO without a ticket |
+| `SLOP-002` | P2 | Placeholder text left in code |
+| `SLOP-003` | P2 | Debugger statement left in code |
+| `SLOP-004` | P3 | Bare except |
+| `SLOP-005` | P3 | Empty catch block |
+
+Every rule carries its own flagged and fine examples, and `cargo test` fails if a rule misses one or flags the other.
+
+## How it works
+
+```
+paths / git diff ──> walk (ignore crate, no symlinks, ≤1 MiB, no binaries)
+                 ──> RegexSet: which rules can match this file at all (one pass)
+                 ──> candidate rules line by line (+ unless / validate / added-lines filter)
+                 ──> findings sorted ──> text | JSON | SARIF 2.1.0 | Markdown fix plan
+```
+
+Rules are line-level regexes today. The [design doc](https://claude.ai/artifact/BZZZCkEtRqtmSALdM6hsLh) plans tree-sitter parsing, intra-file taint, cross-file summaries, an LSP server and an MCP server on the same core.
+
+## Docs
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, test, branches, commits, PRs
+- [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md): Rust standards for this repo
+- [docs/BRANCHING.md](docs/BRANCHING.md): trunk-based flow and branch protection
+- [docs/research/vulnerabilities.md](docs/research/vulnerabilities.md): vulnerability classes and how static rules map to them
+- [docs/claude-code-integration.md](docs/claude-code-integration.md): skills, agents and hooks
