@@ -1,0 +1,8 @@
+# For the pre-commit framework (https://pre-commit.com). pre-commit stashes unstaged changes,
+# so the files it passes are exactly what will be committed.
+- id: dewtrap
+  name: dewtrap
+  description: Fast local scan for secrets, injection and AI-era risks
+  entry: dewtrap scan
+  language: rust
+  types: [text]

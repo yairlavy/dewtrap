@@ -1,0 +1,260 @@
+//! The scan engine: one RegexSet pass per file finds which rules can match at all, then only those
+//! rules run line by line. Files are scanned in parallel with rayon.
+
+use crate::rules::{RULES, Rule, Severity};
+use rayon::prelude::*;
+use regex::{Regex, RegexSet};
+use serde::Serialize;
+
+/// Files larger than this are skipped: generated bundles and data dumps, not hand-written code.
+pub const MAX_FILE_BYTES: usize = 1 << 20;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Finding {
+    pub rule_id: &'static str,
+    pub severity: Severity,
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+    pub message: &'static str,
+    pub snippet: String,
+    pub fix: &'static str,
+    pub fingerprint: String,
+}
+
+/// A file to scan. `added` holds the 1-based line ranges a diff added; `None` means every line.
+pub struct Source {
+    pub path: String,
+    pub text: String,
+    pub added: Option<Vec<(usize, usize)>>,
+}
+
+pub struct Engine {
+    set: RegexSet,
+    patterns: Vec<Regex>,
+    unless: Vec<Option<Regex>>,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        let set = RegexSet::new(RULES.iter().map(|r| multiline(r.pattern)))
+            .expect("built-in rules compile");
+        let compile = |p: &str| Regex::new(&ascii_boundaries(p)).expect("built-in rules compile");
+        let patterns = RULES.iter().map(|r| compile(r.pattern)).collect();
+        let unless = RULES.iter().map(|r| r.unless.map(compile)).collect();
+        Self {
+            set,
+            patterns,
+            unless,
+        }
+    }
+
+    pub fn scan_all(&self, sources: &[Source]) -> Vec<Finding> {
+        let mut findings: Vec<Finding> =
+            sources.par_iter().flat_map_iter(|s| self.scan(s)).collect();
+        findings.sort_by(|a, b| (&a.file, a.line, a.rule_id).cmp(&(&b.file, b.line, b.rule_id)));
+        findings
+    }
+
+    pub fn scan(&self, src: &Source) -> Vec<Finding> {
+        let candidates: Vec<usize> = self
+            .set
+            .matches(&src.text)
+            .into_iter()
+            .filter(|&i| RULES[i].scope.applies(&src.path))
+            .collect();
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (n, line) in src.text.lines().enumerate() {
+            let line_no = n + 1;
+            if let Some(added) = &src.added
+                && !added.iter().any(|&(a, b)| (a..=b).contains(&line_no))
+            {
+                continue;
+            }
+            for &i in &candidates {
+                let rule = &RULES[i];
+                let Some(m) = self.patterns[i].find(line) else {
+                    continue;
+                };
+                if self.unless[i].as_ref().is_some_and(|u| u.is_match(line))
+                    || rule.validate.is_some_and(|v| !v(m.as_str()))
+                    || suppressed(line, rule.id)
+                {
+                    continue;
+                }
+                out.push(Finding {
+                    rule_id: rule.id,
+                    severity: rule.severity,
+                    file: src.path.clone(),
+                    line: line_no,
+                    column: line[..m.start()].chars().count() + 1,
+                    message: rule.message,
+                    snippet: snippet(rule, line),
+                    fix: rule.fix,
+                    fingerprint: fingerprint(rule.id, &src.path, line),
+                });
+            }
+        }
+        out
+    }
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The set runs over whole files, so `^`/`$` must mean line start/end, as they do per line.
+fn multiline(pattern: &str) -> String {
+    format!("(?m:{})", ascii_boundaries(pattern))
+}
+
+/// Unicode `\b` keeps the regex crate off its fast DFA for any non-ASCII text; code identifiers
+/// are ASCII, so an ASCII word boundary finds the same matches much faster.
+fn ascii_boundaries(pattern: &str) -> String {
+    pattern.replace(r"\b", r"(?-u:\b)")
+}
+
+/// `dewtrap:ignore` silences every rule on the line; `dewtrap:ignore SEC-006` silences one.
+fn suppressed(line: &str, id: &str) -> bool {
+    line.split_once("dewtrap:ignore").is_some_and(|(_, rest)| {
+        let ids: Vec<&str> = rest
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|t| !t.is_empty())
+            .collect();
+        ids.is_empty() || ids.contains(&id) || !ids[0].contains('-')
+    })
+}
+
+fn snippet(rule: &Rule, line: &str) -> String {
+    let line = line.trim();
+    let s: String = line.chars().take(160).collect();
+    if rule.is_secret() {
+        // Never print the secret itself: keep the first 12 characters as a locator.
+        format!("{}… (redacted)", s.chars().take(12).collect::<String>())
+    } else {
+        s
+    }
+}
+
+/// Stable across runs, versions and line moves: rule, path and the line's own text, whitespace collapsed.
+pub fn fingerprint(rule_id: &str, path: &str, line: &str) -> String {
+    let normalized: Vec<&str> = line.split_whitespace().collect();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a 64
+    for b in rule_id
+        .bytes()
+        .chain([0])
+        .chain(path.bytes())
+        .chain([0])
+        .chain(normalized.join(" ").bytes())
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Reads a file for scanning; `None` for binary, oversized or unreadable files.
+pub fn load(path: &std::path::Path, display: String) -> Option<Source> {
+    let bytes = std::fs::read(path).ok()?;
+    from_bytes(display, &bytes, None)
+}
+
+pub fn from_bytes(
+    path: String,
+    bytes: &[u8],
+    added: Option<Vec<(usize, usize)>>,
+) -> Option<Source> {
+    if bytes.len() > MAX_FILE_BYTES || bytes[..bytes.len().min(8192)].contains(&0) {
+        return None;
+    }
+    Some(Source {
+        path,
+        text: String::from_utf8_lossy(bytes).into_owned(),
+        added,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn src(path: &str, text: &str) -> Source {
+        Source {
+            path: path.into(),
+            text: text.into(),
+            added: None,
+        }
+    }
+
+    #[test]
+    fn finds_rule_with_line_and_column() {
+        let f = Engine::new().scan(&src("app.py", "x = 1\n  cur.execute(f\"SELECT {a}\")\n"));
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].rule_id, f[0].line, f[0].column), ("INJ-001", 2, 6));
+    }
+
+    #[test]
+    fn scope_limits_rules_to_their_languages() {
+        assert!(
+            Engine::new()
+                .scan(&src("notes.md", "cur.execute(f\"SELECT {a}\")"))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn added_lines_only_in_diff_mode() {
+        let mut s = src("a.py", "eval(x)\neval(y)\n");
+        s.added = Some(vec![(2, 2)]);
+        let f = Engine::new().scan(&s);
+        assert_eq!(f.iter().map(|f| f.line).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn inline_suppression() {
+        let e = Engine::new();
+        assert!(
+            e.scan(&src(
+                "a.py",
+                "eval(x)  # dewtrap:ignore INJ-005 trusted input"
+            ))
+            .is_empty()
+        );
+        assert!(e.scan(&src("a.py", "eval(x)  # dewtrap:ignore")).is_empty());
+        assert_eq!(
+            e.scan(&src("a.py", "eval(x)  # dewtrap:ignore SEC-001"))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn secrets_are_redacted() {
+        let line = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"");
+        let f = Engine::new().scan(&src("a.py", line));
+        assert!(!f[0].snippet.contains("Q3XB4ZC7"), "{}", f[0].snippet);
+    }
+
+    #[test]
+    fn fingerprint_ignores_indentation_but_not_content() {
+        assert_eq!(
+            fingerprint("X", "a", "  eval(x)"),
+            fingerprint("X", "a", "eval(x)")
+        );
+        assert_ne!(
+            fingerprint("X", "a", "eval(x)"),
+            fingerprint("X", "a", "eval(y)")
+        );
+    }
+
+    #[test]
+    fn skips_binary_and_huge_files() {
+        assert!(from_bytes("a".into(), b"ab\0cd", None).is_none());
+        assert!(from_bytes("a".into(), &vec![b'a'; MAX_FILE_BYTES + 1], None).is_none());
+    }
+}
