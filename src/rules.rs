@@ -37,6 +37,10 @@ pub enum Scope {
     PyJs,
     /// `.github/workflows/*.yml`
     Workflow,
+    /// C and C++ sources and headers.
+    C,
+    /// Shell scripts and Dockerfiles.
+    Script,
 }
 
 impl Scope {
@@ -50,6 +54,13 @@ impl Scope {
             Scope::Js => js,
             Scope::PyJs => py || js,
             Scope::Workflow => path.contains(".github/workflows/") && matches!(ext, "yml" | "yaml"),
+            Scope::C => matches!(ext, "c" | "h" | "cc" | "cpp" | "cxx" | "hpp"),
+            Scope::Script => {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                matches!(ext, "sh" | "bash" | "zsh")
+                    || name.starts_with("Dockerfile")
+                    || ext == "dockerfile"
+            }
         }
     }
 }
@@ -302,7 +313,7 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::Js,
         pattern: r#"(^|[^.\w$])eval\(\s*[^"'`\s)]|new\s+Function\("#,
-        unless: None,
+        unless: Some(r"javascript:eval\("),
         validate: None,
         message: "eval or new Function on data",
         why: "Evaluating data runs it as code in the page or server.",
@@ -654,13 +665,249 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::Workflow,
         pattern: r"\$\{\{\s*github\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|head_commit\.message|head_commit\.author\.(email|name)|pull_request\.head\.(ref|label)|workflow_run\.head_branch)",
-        unless: Some(r"^\s*[A-Za-z_][A-Za-z0-9_]*:\s*\$\{\{"),
+        // Only UPPER_CASE env vars and concurrency groups are safe; run:/prompt: must still match.
+        unless: Some(r#"^\s*([A-Z_][A-Z0-9_]*|group)\s*:\s*["']?\$\{\{"#),
         validate: None,
         message: "Untrusted event text expanded in the workflow",
         why: "Inside run: or an AI agent prompt, an issue title can inject shell commands or instructions.",
         fix: "Pass the value through env: and quote it (\"$TITLE\"); never put it in a prompt with tool access.",
-        bad: &["        run: echo \"${{ github.event.issue.title }}\""],
-        good: &["          PR_TITLE: ${{ github.event.pull_request.title }}"],
+        bad: &[
+            "        run: echo \"${{ github.event.issue.title }}\"",
+            "        run: ${{ github.event.comment.body }}",
+            "          prompt: ${{ github.event.issue.body }}",
+        ],
+        good: &[
+            "          PR_TITLE: ${{ github.event.pull_request.title }}",
+            "  group: \"${{ github.workflow }}-${{ github.event.pull_request.head.ref }}\"",
+        ],
+    },
+    Rule {
+        id: "WEB-006",
+        severity: Severity::P2,
+        scope: Scope::PyJs,
+        pattern: r"(?i:[A-Za-z0-9_]*(token|secret|passw|otp|nonce|salt|session|api_?key|reset|verif)[A-Za-z0-9_]*)\s*[:=]\s*[^\n;]*?(\brandom\.(random|randint|randrange|choice|choices|getrandbits)\(|\bMath\.random\(\))",
+        unless: None,
+        validate: None,
+        message: "Security value from a non-cryptographic random generator",
+        why: "random and Math.random are predictable; an attacker who sees a few outputs can guess tokens and reset codes.",
+        fix: "Use secrets.token_urlsafe (Python) or crypto.randomBytes / crypto.randomUUID (Node).",
+        bad: &[
+            "reset_token = \"\".join(random.choice(chars) for _ in range(32))",
+            "const sessionId = Math.random().toString(36).slice(2)",
+        ],
+        good: &[
+            "reset_token = secrets.token_urlsafe(32)",
+            "delay = random.random() * 2",
+        ],
+    },
+    Rule {
+        id: "WEB-007",
+        severity: Severity::P1,
+        scope: Scope::PyJs,
+        pattern: r#"AES\.MODE_ECB|modes\.ECB\(|\b(DES|DES3|ARC4|Blowfish)\.new\(|algorithms\.(TripleDES|ARC4|Blowfish)\(|crypto\.createCipher\(|createCipheriv\(\s*["'](des|des-cbc|des-ede3|des-ede3-cbc|rc4|bf-cbc|aes-\d+-ecb)["']"#,
+        unless: None,
+        validate: None,
+        message: "Broken cipher or mode (ECB, DES, RC4, Blowfish, createCipher)",
+        why: "ECB leaks patterns in the plaintext; DES, RC4 and Blowfish are breakable; createCipher derives a weak key with no IV.",
+        fix: "Use AES-GCM or ChaCha20-Poly1305 with a random nonce per message.",
+        bad: &[
+            "cipher = AES.new(key, AES.MODE_ECB)",
+            "crypto.createCipheriv(\"aes-128-ecb\", key, null)",
+            "const c = crypto.createCipher(\"aes192\", password)",
+        ],
+        good: &[
+            "cipher = AES.new(key, AES.MODE_GCM)",
+            "crypto.createCipheriv(\"aes-256-gcm\", key, iv)",
+        ],
+    },
+    Rule {
+        id: "WEB-008",
+        severity: Severity::P3,
+        scope: Scope::PyJs,
+        pattern: r"\.set_cookie\(|\bres\.cookie\(",
+        unless: Some(
+            r"(?i)secure\s*[=:]\s*true.*httponly\s*[=:]\s*true|httponly\s*[=:]\s*true.*secure\s*[=:]\s*true",
+        ),
+        validate: None,
+        message: "Cookie set without both Secure and HttpOnly",
+        why: "Without Secure the cookie travels over plain HTTP; without HttpOnly any XSS can read it.",
+        fix: "Set secure=True, httponly=True and samesite=\"Lax\" (or Strict) on session cookies.",
+        bad: &["resp.set_cookie(\"session\", sid)"],
+        good: &["resp.set_cookie(\"session\", sid, secure=True, httponly=True, samesite=\"Lax\")"],
+    },
+    Rule {
+        id: "WEB-009",
+        severity: Severity::P2,
+        scope: Scope::PyJs,
+        pattern: r"\(\s*\*\*request\.(POST|data|json|form|get_json\(\))|\bnew\s+[A-Z]\w*\(\s*req\.body\s*\)|\.(create|update|insert|insertOne|updateOne|build)\(\s*req\.body\s*\)",
+        unless: None,
+        validate: None,
+        message: "Model filled straight from the request body (mass assignment)",
+        why: "A client can set fields it should not, such as is_admin, owner_id or price.",
+        fix: "Copy only the allowed fields, or validate with a schema that lists them.",
+        bad: &["user = User(**request.json)", "await User.create(req.body)"],
+        good: &["user = User(name=data[\"name\"], email=data[\"email\"])"],
+    },
+    Rule {
+        id: "INJ-014",
+        severity: Severity::P1,
+        scope: Scope::Py,
+        pattern: r"resolve_entities\s*=\s*True|no_network\s*=\s*False|feature_external_ges\s*,\s*True",
+        unless: None,
+        validate: None,
+        message: "XML parser resolves external entities (XXE)",
+        why: "External entities let a crafted XML file read local files or reach internal hosts.",
+        fix: "Use defusedxml, or keep resolve_entities=False and no_network=True.",
+        bad: &["parser = etree.XMLParser(resolve_entities=True)"],
+        good: &["parser = etree.XMLParser(resolve_entities=False)"],
+    },
+    Rule {
+        id: "INJ-015",
+        severity: Severity::P2,
+        scope: Scope::PyJs,
+        pattern: r"\bre\.(compile|search|match|fullmatch|findall|sub)\([^)]*request\.(args|form|values|json|GET|POST)|new\s+RegExp\([^)]*req\.(query|params|body)",
+        unless: Some(r"(?i)escape"),
+        validate: None,
+        message: "Regular expression built from request data",
+        why: "A crafted pattern can backtrack for minutes and stall the server (ReDoS), or match more than intended.",
+        fix: "Escape the input (re.escape, escapeRegExp) or match it as a plain string.",
+        bad: &[
+            "pattern = re.compile(request.args[\"q\"])",
+            "const re = new RegExp(req.query.q)",
+        ],
+        good: &["pattern = re.compile(re.escape(request.args[\"q\"]))"],
+    },
+    Rule {
+        id: "INJ-016",
+        severity: Severity::P2,
+        scope: Scope::Js,
+        pattern: r"\b(Object\.assign|_\.merge|_\.defaultsDeep|merge|deepmerge|extend)\([^)]*req\.(body|query)|\[\s*req\.(body|query|params)\.\w+\s*\]\s*=",
+        unless: None,
+        validate: None,
+        message: "Request data merged into an object (prototype pollution)",
+        why: "A __proto__ key in the body can add properties to every object in the process.",
+        fix: "Pick known fields, validate with a schema, or merge into Object.create(null).",
+        bad: &[
+            "_.merge(config, req.body)",
+            "settings[req.body.key] = req.body.value",
+        ],
+        good: &["const { name, email } = req.body"],
+    },
+    // ---------- FS: files and permissions ----------
+    Rule {
+        id: "FS-001",
+        severity: Severity::P2,
+        scope: Scope::Py,
+        pattern: r"\btempfile\.mktemp\(|\bos\.(tempnam|tmpnam)\(",
+        unless: None,
+        validate: None,
+        message: "Predictable temporary file name",
+        why: "Another process can create the file first and take over what you write (a classic race).",
+        fix: "Use tempfile.mkstemp, NamedTemporaryFile or TemporaryDirectory.",
+        bad: &["path = tempfile.mktemp()"],
+        good: &["fd, path = tempfile.mkstemp()"],
+    },
+    Rule {
+        id: "FS-002",
+        severity: Severity::P2,
+        scope: Scope::PyJs,
+        pattern: r"\bos\.chmod\([^)]*(0o?[0-7]?[0-7][0-7][2367]\b|stat\.S_IWOTH)|\bfs\.chmod(Sync)?\([^)]*0o?[0-7]?[0-7][0-7][2367]\b",
+        unless: None,
+        validate: None,
+        message: "File made world-writable",
+        why: "Any local user or process can then replace the file's contents.",
+        fix: "Use the narrowest mode, such as 0o600 for secrets and 0o755 for executables.",
+        bad: &["os.chmod(path, 0o777)", "fs.chmodSync(file, 0o666)"],
+        good: &["os.chmod(path, 0o600)"],
+    },
+    Rule {
+        id: "FS-003",
+        severity: Severity::P2,
+        scope: Scope::Script,
+        pattern: r"\bchmod\s+(-R\s+)?(0?[0-7][0-7][2367]\b|[ao]\+w)",
+        unless: None,
+        validate: None,
+        message: "chmod makes files world-writable",
+        why: "In images and install scripts this lets any process replace binaries or config.",
+        fix: "Grant only what is needed (755 for executables, 644 for files) and set the right owner.",
+        bad: &["RUN chmod -R 777 /app"],
+        good: &["RUN chmod 755 /app/entrypoint.sh"],
+    },
+    Rule {
+        id: "FS-004",
+        severity: Severity::P3,
+        scope: Scope::Py,
+        pattern: r"\bif\s+(not\s+)?os\.access\(",
+        unless: None,
+        validate: None,
+        message: "Check-then-use on a file (TOCTOU)",
+        why: "The file can change between the check and the use, so the check proves nothing.",
+        fix: "Just open the file and handle the error; for privileged code, open first and check the open handle.",
+        bad: &["if os.access(path, os.W_OK):"],
+        good: &["with open(path, \"w\") as f:"],
+    },
+    Rule {
+        id: "FS-005",
+        severity: Severity::P2,
+        scope: Scope::Py,
+        pattern: r"\.extractall\(",
+        unless: Some(r#"filter\s*=\s*["'](data|tar)["']|(?i)zip"#),
+        validate: None,
+        message: "Archive extracted without a path filter (zip slip)",
+        why: "Entries named ../../ or with absolute paths are written outside the target directory.",
+        fix: "Pass filter=\"data\" to tarfile.extractall (Python 3.12+), or check each member's resolved path.",
+        bad: &["tar.extractall(dest)"],
+        good: &[
+            "tar.extractall(dest, filter=\"data\")",
+            "zipfile.ZipFile(p).extractall(d)",
+        ],
+    },
+    // ---------- MEM: C and C++ memory safety ----------
+    Rule {
+        id: "MEM-001",
+        severity: Severity::P1,
+        scope: Scope::C,
+        pattern: r"\b(gets|strcpy|strcat|sprintf|vsprintf|stpcpy)\s*\(",
+        unless: Some(r"^\s*(//|/?\*)"),
+        validate: None,
+        message: "Unbounded string function",
+        why: "These copy until a terminator with no size limit, the classic stack and heap buffer overflow.",
+        fix: "Use fgets, snprintf, or strlcpy/strlcat with the destination size.",
+        bad: &[
+            "gets(buf);",
+            "strcpy(dst, src);",
+            "sprintf(buf, \"%s\", name);",
+        ],
+        good: &[
+            "fgets(buf, sizeof buf, stdin);",
+            "snprintf(buf, sizeof buf, \"%s\", name);",
+        ],
+    },
+    Rule {
+        id: "MEM-002",
+        severity: Severity::P1,
+        scope: Scope::C,
+        pattern: r"\bprintf\s*\(\s*[A-Za-z_][\w.\->\[\]]*\s*\)|\b(fprintf|dprintf|syslog)\s*\(\s*\w+\s*,\s*[A-Za-z_][\w.\->\[\]]*\s*\)",
+        unless: Some(r"^\s*(//|/?\*)"),
+        validate: None,
+        message: "Format string taken from a variable",
+        why: "If the variable holds %n or %x, printf reads or writes memory: a format-string exploit.",
+        fix: "Always pass a literal format: printf(\"%s\", msg).",
+        bad: &["printf(name);", "fprintf(stderr, msg);"],
+        good: &["printf(\"%s\", name);", "printf(\"hello\\n\");"],
+    },
+    Rule {
+        id: "MEM-003",
+        severity: Severity::P1,
+        scope: Scope::C,
+        pattern: r#"\b(system|popen)\s*\(\s*[^"\s)]"#,
+        unless: Some(r"^\s*(//|/?\*)"),
+        validate: None,
+        message: "Shell command from a variable",
+        why: "The shell parses the whole string, so input can append its own commands.",
+        fix: "Use execve/posix_spawn with an argument array.",
+        bad: &["system(cmd);"],
+        good: &["system(\"clear\");"],
     },
     // ---------- SLOP: AI-slop and leftovers ----------
     Rule {
@@ -765,6 +1012,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn scopes_match_file_types() {
+        assert!(
+            Scope::C.applies("src/main.c")
+                && Scope::C.applies("x.hpp")
+                && !Scope::C.applies("a.py")
+        );
+        assert!(
+            Scope::Script.applies("Dockerfile") && Scope::Script.applies("docker/Dockerfile.prod")
+        );
+        assert!(Scope::Script.applies("install.sh") && !Scope::Script.applies("README.md"));
     }
 
     #[test]
