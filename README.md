@@ -90,6 +90,18 @@ result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
 | `INJ-014` | P1 | XML parser resolves external entities (XXE) |
 | `INJ-015` | P2 | Regular expression built from request data (ReDoS) |
 | `INJ-016` | P2 | Request data merged into an object (prototype pollution) |
+| `INJ-017` | P1 | Request value joined into a file path |
+| `INJ-018` | P1 | Request value joined into a file path |
+| `INJ-019` | P2 | One-pass replace used as a security filter |
+| `INJ-020` | P1 | Shell eval of a variable |
+| `INJ-021` | P2 | Variable expanded inside a sh -c string |
+| `INJ-022` | P2 | spawn/execFile with shell: true |
+| `INJ-023` | P1 | Python API that always runs a shell |
+| `INJ-024` | P1 | Request value in an HTML f-string (reflected XSS) |
+| `INJ-025` | P1 | render_template_string with a built template (SSTI) |
+| `INJ-026` | P2 | Template autoescaping turned off or bypassed |
+| `INJ-027` | P1 | SQL string built into a variable |
+| `INJ-028` | P2 | User string used as a format template |
 | `WEB-001` | P2 | TLS certificate check disabled |
 | `WEB-002` | P3 | Debug mode enabled |
 | `WEB-003` | P1 | Password hashed with a fast hash |
@@ -99,14 +111,45 @@ result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
 | `WEB-007` | P1 | Broken cipher or mode (ECB, DES, RC4, createCipher) |
 | `WEB-008` | P3 | Cookie set without Secure and HttpOnly |
 | `WEB-009` | P2 | Model filled straight from the request body (mass assignment) |
+| `WEB-010` | P2 | CSRF protection disabled |
+| `WEB-011` | P2 | postMessage to any origin |
+| `WEB-012` | P3 | Cleartext protocol client (http, ws, FTP, Telnet) |
+| `WEB-013` | P1 | Python TLS certificate or hostname check disabled |
 | `FS-001` | P2 | Predictable temporary file name |
 | `FS-002` | P2 | File made world-writable (Python/JS) |
 | `FS-003` | P2 | chmod world-writable in shell scripts and Dockerfiles |
 | `FS-004` | P3 | Check-then-use on a file (TOCTOU) |
 | `FS-005` | P2 | Archive extracted without a path filter (zip slip) |
+| `SH-001` | P2 | TLS certificate check disabled in a shell command |
+| `SH-002` | P2 | Remote script piped straight into a shell |
+| `SH-003` | P2 | Download over plain HTTP |
+| `SH-004` | P2 | Current directory or empty entry in PATH |
+| `SH-005` | P2 | rm -rf on a variable that may be empty |
+| `SH-006` | P3 | Variable used as a printf format in shell |
+| `CRY-001` | P1 | Fixed or zero IV/nonce |
+| `CRY-002` | P2 | XOR with a repeating key used as encryption |
+| `CRY-003` | P2 | Padding error reported to the caller (padding oracle) |
+| `CRY-004` | P2 | Digest truncated or compared with == |
+| `CRY-005` | P2 | Textbook RSA with raw pow() |
+| `CRY-006` | P1 | RSA/DH key of 1024 bits or less, or e=3 |
+| `SYS-001` | P1 | setuid/setgid bit set with chmod |
+| `SYS-002` | P1 | setuid/setgid bit set with os.chmod |
+| `SYS-003` | P2 | Passwordless sudo for every command |
+| `SYS-004` | P1 | Memory mapped writable and executable |
+| `SYS-005` | P2 | Build flag that disables exploit mitigations |
+| `SYS-006` | P2 | ASLR disabled |
+| `SYS-007` | P2 | seccomp filter allows by default |
+| `SYS-008` | P1 | Container sandbox weakened (privileged, caps, docker.sock, host mounts) |
+| `SYS-009` | P1 | Node vm/vm2 used as a sandbox |
 | `MEM-001` | P1 | Unbounded string function (C/C++) |
 | `MEM-002` | P1 | Format string from a variable (C/C++) |
 | `MEM-003` | P1 | Shell command from a variable (C/C++) |
+| `MEM-004` | P1 | setuid/setresuid return value not checked |
+| `MEM-005` | P2 | access() check before open (TOCTOU) |
+| `MEM-006` | P1 | scanf %s or %[ with no width |
+| `MEM-007` | P2 | Copy bound taken from the source, not the destination |
+| `MEM-008` | P2 | alloca or VLA with a variable size |
+| `MEM-009` | P1 | free() of a stack address |
 | `LLM-001` | P0 | LLM output executed as code or shell |
 | `LLM-002` | P0 | LLM output used as a SQL query |
 | `LLM-003` | P1 | LLM output rendered as HTML |
@@ -145,6 +188,7 @@ Rules are line-level regexes today. The [design doc](https://claude.ai/artifact/
 - [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md): Rust standards for this repo
 - [docs/BRANCHING.md](docs/BRANCHING.md): trunk-based flow and branch protection
 - [docs/research/vulnerabilities.md](docs/research/vulnerabilities.md): vulnerability classes and how static rules map to them
+- [docs/research/pwn-college.md](docs/research/pwn-college.md): pwn.college modules mapped to rules, with tested regexes and the classes regex cannot catch
 - [docs/claude-code-integration.md](docs/claude-code-integration.md): skills, agents and hooks
 
 ## License

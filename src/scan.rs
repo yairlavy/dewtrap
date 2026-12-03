@@ -3,7 +3,7 @@
 
 use crate::rules::{RULES, Rule, Severity};
 use rayon::prelude::*;
-use regex::{Regex, RegexSet};
+use regex::{Regex, RegexSet, RegexSetBuilder};
 use serde::Serialize;
 
 /// Files larger than this are skipped: generated bundles and data dumps, not hand-written code.
@@ -37,7 +37,10 @@ pub struct Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        let set = RegexSet::new(RULES.iter().map(|r| multiline(r.pattern)))
+        // ~100 patterns overflow the default 2 MiB lazy-DFA cache and fall back to the slow engine.
+        let set = RegexSetBuilder::new(RULES.iter().map(|r| multiline(r.pattern)))
+            .dfa_size_limit(64 << 20)
+            .build()
             .expect("built-in rules compile");
         let compile = |p: &str| Regex::new(&ascii_boundaries(p)).expect("built-in rules compile");
         let patterns = RULES.iter().map(|r| compile(r.pattern)).collect();
