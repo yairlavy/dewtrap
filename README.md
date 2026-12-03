@@ -87,11 +87,26 @@ result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
 | `INJ-011` | P1 | File path or URL taken straight from the request (JS/TS) |
 | `INJ-012` | P1 | Request data echoed into the response |
 | `INJ-013` | P2 | Redirect target taken from the request |
+| `INJ-014` | P1 | XML parser resolves external entities (XXE) |
+| `INJ-015` | P2 | Regular expression built from request data (ReDoS) |
+| `INJ-016` | P2 | Request data merged into an object (prototype pollution) |
 | `WEB-001` | P2 | TLS certificate check disabled |
 | `WEB-002` | P3 | Debug mode enabled |
 | `WEB-003` | P1 | Password hashed with a fast hash |
 | `WEB-004` | P2 | CORS allows every origin |
 | `WEB-005` | P1 | JWT signature not verified |
+| `WEB-006` | P2 | Token or secret from a non-cryptographic random generator |
+| `WEB-007` | P1 | Broken cipher or mode (ECB, DES, RC4, createCipher) |
+| `WEB-008` | P3 | Cookie set without Secure and HttpOnly |
+| `WEB-009` | P2 | Model filled straight from the request body (mass assignment) |
+| `FS-001` | P2 | Predictable temporary file name |
+| `FS-002` | P2 | File made world-writable (Python/JS) |
+| `FS-003` | P2 | chmod world-writable in shell scripts and Dockerfiles |
+| `FS-004` | P3 | Check-then-use on a file (TOCTOU) |
+| `FS-005` | P2 | Archive extracted without a path filter (zip slip) |
+| `MEM-001` | P1 | Unbounded string function (C/C++) |
+| `MEM-002` | P1 | Format string from a variable (C/C++) |
+| `MEM-003` | P1 | Shell command from a variable (C/C++) |
 | `LLM-001` | P0 | LLM output executed as code or shell |
 | `LLM-002` | P0 | LLM output used as a SQL query |
 | `LLM-003` | P1 | LLM output rendered as HTML |
