@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the dewtrap binary from GitHub Releases, after checking its SHA-256.
-#   curl -fsSL https://raw.githubusercontent.com/yairlavy/dewtrap/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/yairlavy/dewtrap/main/install.sh | sh  # dewtrap:ignore SH-002 documented one-liner; README also shows download-then-run
 # Environment: DEWTRAP_VERSION (default: latest, or a tag like v0.1.0)
 #              DEWTRAP_INSTALL_DIR (default: ~/.local/bin; no root needed)
 set -eu
