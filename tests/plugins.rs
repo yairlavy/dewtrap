@@ -55,7 +55,10 @@ fn every_skill_has_matching_name_and_every_gemini_command_names_a_skill() {
         .collect();
     assert!(!skills.is_empty());
     for s in &skills {
-        let md = std::fs::read_to_string(format!("skills/{s}/SKILL.md")).unwrap();
+        // Windows checkouts may turn LF into CRLF.
+        let md = std::fs::read_to_string(format!("skills/{s}/SKILL.md"))
+            .unwrap()
+            .replace("\r\n", "\n");
         assert!(
             md.starts_with("---\n"),
             "skills/{s}/SKILL.md has no frontmatter"
