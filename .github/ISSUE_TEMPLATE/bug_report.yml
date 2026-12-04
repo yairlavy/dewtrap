@@ -1,0 +1,31 @@
+name: Bug report
+description: dewtrap crashed, hung, printed something wrong, or a command did not work as documented.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you saw, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Paste the full output, including the error. Remove secrets.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: dewtrap version
+      placeholder: output of `dewtrap --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, macOS, Windows, Other]
+    validations:
+      required: true
