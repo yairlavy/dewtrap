@@ -131,7 +131,7 @@ Pull requests are squash-merged, so the **PR title** becomes the commit on `main
 3. **Tests come with the code.** Any logic change adds or updates tests in the same PR.
 4. **Every new rule ships with fixtures.** Fill the rule's `bad` array with at least one line that must trigger it, and its `good` array with the safe version plus the nearest look-alike that must not. `cargo test` checks both for every rule, so a rule without them fails the build.
 5. **No new dependency for something small.** If the standard library or an existing dependency does the job, use it. Justify any new crate in the PR description: why it's needed, its license, its maintenance state.
-   New dependencies must be licensed compatibly with `MIT OR Apache-2.0` (MIT, Apache-2.0, BSD, ISC, Unlicense, Zlib, Unicode-3.0). No GPL, LGPL, AGPL or SSPL in the dependency tree.
+   New dependencies must be licensed compatibly with `MIT OR Apache-2.0` (MIT, Apache-2.0, BSD, ISC, Unlicense, Zlib, Unicode-3.0). No GPL, LGPL, AGPL or SSPL in the dependency tree. CI enforces this with `cargo deny check` (policy in [deny.toml](deny.toml)), which also fails on RustSec advisories.
 6. **No network, no code execution.** See the security rules in [CODE_STANDARDS.md](docs/CODE_STANDARDS.md#7-security-rules-for-a-scanner).
 7. **User-visible change means a CHANGELOG entry** under `## [Unreleased]`.
 8. **Green CI before review.** Open a draft PR if you want early feedback.
