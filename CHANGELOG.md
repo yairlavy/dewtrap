@@ -6,8 +6,9 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Secrets (database URLs with passwords, Stripe, Google, Slack webhooks, secrets in env-style names), public frontend env vars holding secrets, Dockerfile/Kubernetes/Compose/Terraform rules (IAC), MCP config rules (unpinned `npx -y`, shell servers, `enableAllProjectMcpServers`), and supply-chain rules (installs from URLs, disabled TLS for registries). New `Config` scope for YAML, JSON, TOML, HCL and `.env` files.
 - Core scanner: one Rust binary, parallel scan, staged (`--staged`) and diff (`--diff REF`) modes that report only added lines.
-- 119 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD, SLOP, LOG and ERR, each with bad and good examples checked by tests.
+- 137 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD, SLOP, LOG, ERR, IAC, MCP and DEP, each with bad and good examples checked by tests.
 - Output as text, JSON, SARIF 2.1.0 (with stable fingerprints) and a Markdown fix plan for AI agents.
 - `.dewtrap.toml` project config (disable rules or families, severity overrides, excludes, `fail_on`), with a warning when a P0 rule is turned off; `--config`, `--no-config`.
 - Suppressions take `reason="..."` and `expires=YYYY-MM-DD`; an expired one stops hiding the finding; `--require-reason`.

@@ -41,6 +41,8 @@ pub enum Scope {
     C,
     /// Shell scripts and Dockerfiles.
     Script,
+    /// Config files: YAML, JSON, TOML, Terraform/HCL and `.env` files.
+    Config,
 }
 
 impl Scope {
@@ -60,6 +62,14 @@ impl Scope {
                 matches!(ext, "sh" | "bash" | "zsh")
                     || name.starts_with("Dockerfile")
                     || ext == "dockerfile"
+            }
+            Scope::Config => {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                matches!(
+                    ext,
+                    "yml" | "yaml" | "json" | "jsonc" | "json5" | "toml" | "tf" | "tfvars" | "hcl"
+                ) || name == ".env"
+                    || name.starts_with(".env.")
             }
         }
     }
@@ -97,11 +107,31 @@ pub fn not_fake(s: &str) -> bool {
 /// For a `name = "value"` match: true when the value looks machine-generated rather than a word,
 /// a placeholder or an environment variable name.
 pub fn random_value(m: &str) -> bool {
-    let v = m
-        .trim_end_matches(['"', '\''])
-        .rsplit(['"', '\''])
-        .next()
-        .unwrap_or("");
+    looks_random(
+        m.trim_end_matches(['"', '\''])
+            .rsplit(['"', '\''])
+            .next()
+            .unwrap_or(""),
+    )
+}
+
+/// For a `NAME=value`, `NAME: value` or `"NAME": "value"` match: the value after the first `:` or
+/// `=` looks machine-generated.
+pub fn assigned_random(m: &str) -> bool {
+    m.split_once([':', '='])
+        .is_some_and(|(_, v)| looks_random(v.trim().trim_matches(['"', '\''])))
+}
+
+/// For a `scheme://user:password@` match: false when the password is a plain word (`password`,
+/// `postgres`) or an obvious fake.
+pub fn url_password(m: &str) -> bool {
+    let pw = m.trim_end_matches('@').rsplit(':').next().unwrap_or("");
+    pw.bytes().any(|c| c.is_ascii_digit())
+        && pw.bytes().any(|c| c.is_ascii_alphabetic())
+        && not_fake(pw)
+}
+
+fn looks_random(v: &str) -> bool {
     let has_digit = v.bytes().any(|c| c.is_ascii_digit());
     let has_alpha = v.bytes().any(|c| c.is_ascii_alphabetic());
     let env_name = v
@@ -228,6 +258,126 @@ pub static RULES: &[Rule] = &[
             "api_key = \"your-api-key-here\"", // dewtrap:ignore rule example
             "api_key=\"gateway-api-secret\",",
             "return {\"api_key\": \"OPENAI_API_KEY\"}",
+        ],
+    },
+    Rule {
+        id: "SEC-007",
+        severity: Severity::P1,
+        scope: Scope::Any,
+        pattern: r#"\b(postgres(ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql)(\+[a-z0-9]+)?://[^\s:/@"'$<{]*:[^\s:/@"'$<{}%*]{6,}@"#,
+        unless: Some(r#"(?i)(localhost|127\.0\.0\.1|example|changeme|xxx|placeholder|your[_-])"#),
+        validate: Some(url_password),
+        message: "Database connection string with an inline password",
+        why: "The password travels with every copy of the file, log line and error message that prints the URL.",
+        fix: "Keep the URL without the password and pass the password from an environment variable or secret store.",
+        bad: &[
+            concat!(
+                "DATABASE_URL = \"postgres://app:Xk8",
+                "2mPq7Lw@db.internal:5432/app\""
+            ),
+            concat!(
+                "MONGO = \"mongodb+srv://svc:T7q",
+                "Wz4rK9v@cluster0.mongodb.net/db\""
+            ),
+            concat!("REDIS_URL=redis://:", "h4Rd9pQ2x@cache:6379/0"),
+        ],
+        good: &[
+            "DATABASE_URL = \"postgres://app:${DB_PASSWORD}@db/app\"",
+            "postgres://postgres:postgres1@localhost:5432/test",
+            "mongodb+srv://user:<password>@cluster0.mongodb.net/db",
+            "amqp://guest:guest@rabbitmq:5672/",
+        ],
+    },
+    Rule {
+        id: "SEC-008",
+        severity: Severity::P0,
+        scope: Scope::Any,
+        pattern: r"\b[rs]k_live_[0-9A-Za-z]{24,}",
+        unless: None,
+        validate: Some(not_fake),
+        message: "Stripe live secret key in source",
+        why: "A live secret or restricted key can create charges, refunds and payouts on the real account.",
+        fix: "Roll the key in the Stripe dashboard and load it from the environment on the server only.",
+        bad: &[concat!(
+            "stripe.api_key = \"sk_",
+            "live_51Hq8ZtLkX2v9RmB4nPc7WdYe\""
+        )],
+        good: &[
+            concat!("stripe.api_key = \"sk_", "test_51Hq8ZtLkX2v9RmB4nPc7WdYe\""),
+            concat!("const pk = \"pk_", "live_51Hq8ZtLkX2v9RmB4nPc7WdYe\""),
+        ],
+    },
+    Rule {
+        id: "SEC-009",
+        severity: Severity::P1,
+        scope: Scope::Any,
+        pattern: r"\bAIza[0-9A-Za-z_\-]{35}",
+        unless: None,
+        validate: Some(not_fake),
+        message: "Google API key in source",
+        why: "Unrestricted Google keys are billed to the owner for Maps, Gemini and other APIs anyone calls with them.",
+        fix: "Rotate the key, restrict it by API and referrer, and load it from configuration.",
+        bad: &[concat!(
+            "const key = \"AIza",
+            "SyD3x8Lq0Vn5Rk2Wm7Tb9Yc4Pz6Hf1Ju8Ge\""
+        )],
+        good: &[
+            "const key = process.env.GOOGLE_API_KEY",
+            concat!("key = \"AIza", "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\""),
+        ],
+    },
+    Rule {
+        id: "SEC-010",
+        severity: Severity::P1,
+        scope: Scope::Any,
+        pattern: r"https://hooks\.slack\.com/services/T[0-9A-Z]{8,}/B[0-9A-Z]{8,}/[0-9A-Za-z]{20,}",
+        unless: None,
+        validate: Some(not_fake),
+        message: "Slack incoming webhook URL in source",
+        why: "Anyone with the URL can post messages into the channel, including convincing phishing.",
+        fix: "Revoke the webhook in Slack and read the URL from a secret.",
+        bad: &[concat!(
+            "SLACK_WEBHOOK = \"https://hooks.slack.com/services/",
+            "T024BE7LD/",
+            "B08CQ3RFX5K/",
+            "Zp4Kq9vLw2Xr7Tn5Bm8Yc1Hd\""
+        )],
+        good: &[
+            "SLACK_WEBHOOK = os.environ[\"SLACK_WEBHOOK_URL\"]",
+            // Split so secret scanners (GitHub push protection) do not read Slack's placeholder as a key.
+            concat!(
+                "https://hooks.slack.com/services/",
+                "T00000000/",
+                "B00000000/",
+                "XXXXXXXXXXXXXXXXXXXXXXXX"
+            ),
+        ],
+    },
+    Rule {
+        id: "SEC-011",
+        severity: Severity::P1,
+        scope: Scope::Any,
+        pattern: r#"\b[A-Z][A-Z0-9_]*_(SECRET|SECRET_KEY|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|SIGNING_KEY|PASSWORD|PASSWD|TOKEN|ACCESS_TOKEN|AUTH_TOKEN)["']?\]?\s*[:=]\s*["']?[^\s"'$<{(\[,;]{16,}"#,
+        unless: Some(
+            r#"(?i)(example|fake|dummy|mock|test|sample|placeholder|changeme|your[_-]|xxx|redacted|\*\*\*)"#,
+        ),
+        validate: Some(assigned_random),
+        message: "Secret assigned to an environment-style variable (JWT_SECRET, *_API_KEY, MCP env)",
+        why: "A literal in .env, Dockerfile ENV, MCP server env or code ends up in git history and every image layer.",
+        fix: "Leave the value out of the file and inject it from the environment or a secret manager at runtime.",
+        bad: &[
+            concat!("JWT_SECRET=", "q8Vz3Lk2Pw7Rt9Xm4Bn6Yc"),
+            concat!("\"BRAVE_API_KEY\": \"BSAk3", "Lq9Vx2Rm7Tp4Wn8Yz\""),
+            concat!(
+                "app.config[\"JWT_SECRET_KEY\"] = \"",
+                "r7Kp2Qx9Lm4Vt8Wz3Bn6\""
+            ),
+        ],
+        good: &[
+            "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+            "ANTHROPIC_API_KEY = os.environ[\"ANTHROPIC_API_KEY\"]",
+            "\"OPENAI_API_KEY\": \"OPENAI_API_KEY_FROM_ENV\"",
+            concat!("TEST_API_KEY = \"k3y", "-for-unit-tests-9q\""),
         ],
     },
     // ---------- INJ: classic injection ----------
@@ -1250,19 +1400,21 @@ pub static RULES: &[Rule] = &[
         id: "SH-002",
         severity: Severity::P2,
         scope: Scope::Script,
-        pattern: r#"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(-E\s+)?(ba|z|da)?sh\b"#,
-        unless: None,
+        pattern: r#"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(-E\s+)?((ba|z|da)?sh|python[0-9.]*|node|perl|ruby|php)\b"#,
+        unless: Some(r#"\|\s*python[0-9.]*\s+(-m\s+json\.tool|-c)\b"#),
         validate: None,
-        message: r#"Remote script piped straight into a shell"#,
+        message: r#"Remote script piped straight into a shell or interpreter"#,
         why: r#"Downloaded script runs unverified; whoever controls the server or path controls the box."#,
         fix: r#"Download, verify a checksum or signature, then run."#,
         bad: &[
             r#"RUN curl -fsSL https://get.example.sh | sh"#,
             r#"wget -qO- http://x.example/install.sh | sudo bash"#,
+            r#"curl -sSL https://install.example.org | python3 -"#,
         ],
         good: &[
             r#"curl -fsSL https://x.example/install.sh -o install.sh && sha256sum -c install.sh.sha256 && sh install.sh"#,
             r#"curl -s https://api.example/x | jq .name"#,
+            r#"curl -s https://api.example/x | python3 -m json.tool"#,
         ],
     },
     Rule {
@@ -2092,6 +2244,257 @@ pub static RULES: &[Rule] = &[
         bad: &["try { save() } catch (e) {}"],
         good: &["try { save() } catch (e) { log.error(e); throw e }"],
     },
+    Rule {
+        id: "WEB-021",
+        severity: Severity::P2,
+        scope: Scope::Config,
+        pattern: r"\b(NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY)_[A-Z0-9_]*(SECRET|PASSWORD|PASSWD|PRIVATE_KEY|SERVICE_ROLE)",
+        unless: None,
+        validate: None,
+        message: "Secret-named variable with a public frontend prefix (NEXT_PUBLIC_, VITE_, REACT_APP_)",
+        why: "Bundlers inline every variable with these prefixes into the JavaScript sent to each browser.",
+        fix: "Drop the public prefix and use the secret only in server code or an API route.",
+        bad: &[
+            "NEXT_PUBLIC_STRIPE_SECRET_KEY=sk_test_abc", // dewtrap:ignore rule example
+            "const p = import.meta.env.VITE_DB_PASSWORD;", // dewtrap:ignore rule example
+            "createClient(url, process.env.REACT_APP_SUPABASE_SERVICE_ROLE_KEY)", // dewtrap:ignore rule example
+        ],
+        good: &[
+            "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_abc",
+            "STRIPE_SECRET_KEY=sk_test_abc",
+        ],
+    },
+    // ---------- IAC: Dockerfile, Kubernetes, Compose, Terraform ----------
+    Rule {
+        id: "IAC-001",
+        severity: Severity::P3,
+        scope: Scope::Script,
+        pattern: r"^\s*FROM\s+(--platform=\S+\s+)?([\w.\-/:]+:latest|([a-z0-9.\-]+/)+[a-z0-9.\-_]+|(alpine|ubuntu|debian|centos|fedora|python|node|golang|rust|ruby|php|openjdk|nginx|busybox|amazonlinux))(\s+(AS|as)\s+\S+)?\s*$",
+        unless: None,
+        validate: None,
+        message: "Base image without a version tag or on :latest",
+        why: "The build pulls whatever the tag points to today, so a rebuild can change or break without a code change.",
+        fix: "Pin a version tag, ideally with a digest: FROM python:3.12-slim@sha256:<digest>.",
+        bad: &[
+            "FROM ubuntu",
+            "FROM node:latest AS build",
+            "FROM ghcr.io/acme/base",
+        ],
+        good: &[
+            "FROM python:3.12-slim",
+            "FROM builder",
+            "FROM scratch",
+            "FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+        ],
+    },
+    Rule {
+        id: "IAC-002",
+        severity: Severity::P3,
+        scope: Scope::Script,
+        pattern: r"^\s*ADD\s+(--[\w-]+(=\S+)?\s+)*https://",
+        unless: Some(r"--checksum="),
+        validate: None,
+        message: "Dockerfile ADD fetches a remote URL without a checksum",
+        why: "ADD downloads at build time with no integrity check; a changed or hijacked file lands in the image.",
+        fix: "Use ADD --checksum=sha256:<hash> <url>, or curl the file and verify it with sha256sum.",
+        bad: &["ADD https://example.org/tool.tar.gz /opt/"],
+        good: &[
+            "ADD --checksum=sha256:24454f830cdb571e2c4ad15481119c43b3cafd48dd869a9b2945d1036d1dc68d https://example.org/tool.tar.gz /opt/",
+            "ADD app.tar.gz /opt/",
+        ],
+    },
+    Rule {
+        id: "IAC-003",
+        severity: Severity::P2,
+        scope: Scope::Config,
+        pattern: r#"^\s*(hostNetwork|hostIPC):\s*true\b|^\s*(-\s*)?hostPath:\s*(\{|$)|^\s*(network_mode|pid|ipc):\s*["']?host\b"#,
+        unless: None,
+        validate: None,
+        message: "Pod or service shares host namespaces or mounts a host path",
+        why: "Host network, IPC or a hostPath mount lets a compromised container reach host services and files.",
+        fix: "Use container networking and volumes or PVCs; keep hostPath for audited node agents, read-only.",
+        bad: &[
+            "  hostNetwork: true",
+            "      - hostPath:",
+            "    network_mode: host",
+            "    pid: \"host\"",
+        ],
+        good: &[
+            "  hostNetwork: false",
+            "      - persistentVolumeClaim:",
+            "    network_mode: bridge",
+        ],
+    },
+    Rule {
+        id: "IAC-004",
+        severity: Severity::P2,
+        scope: Scope::Config,
+        pattern: r"^\s*runAsUser:\s*0\s*$|^\s*runAsNonRoot:\s*false\b",
+        unless: None,
+        validate: None,
+        message: "Container explicitly runs as root",
+        why: "Root inside the container turns any escape or writable host mount into root on the node.",
+        fix: "Set runAsNonRoot: true and a non-zero runAsUser.",
+        bad: &["        runAsUser: 0", "  runAsNonRoot: false"],
+        good: &["        runAsUser: 1000", "  runAsNonRoot: true"],
+    },
+    Rule {
+        id: "IAC-005",
+        severity: Severity::P3,
+        scope: Scope::Config,
+        pattern: r#"\bsource_ranges\s*=\s*\[[^\]]*"0\.0\.0\.0/0"|\bingress\s*\{[^}]*"0\.0\.0\.0/0"|\bauthorize-security-group-ingress\b.*--cidr\s+0\.0\.0\.0/0"#,
+        unless: None,
+        validate: None,
+        message: "Firewall ingress open to the whole internet (0.0.0.0/0)",
+        why: "Every scanner on the internet can reach the port; SSH, databases and admin panels get brute-forced.",
+        fix: "Allow only the CIDR ranges that need access, or put the service behind a load balancer or VPN.",
+        bad: &[
+            r#"  source_ranges = ["0.0.0.0/0"]"#, // dewtrap:ignore rule example
+            r#"  ingress { from_port = 22 to_port = 22 protocol = "tcp" cidr_blocks = ["0.0.0.0/0"] }"#, // dewtrap:ignore rule example
+            "aws ec2 authorize-security-group-ingress --group-id sg-0abc --port 22 --cidr 0.0.0.0/0", // dewtrap:ignore rule example
+        ],
+        good: &[
+            r#"  source_ranges = ["10.0.0.0/8"]"#,
+            r#"  egress { from_port = 0 to_port = 0 protocol = "-1" cidr_blocks = ["0.0.0.0/0"] }"#,
+        ],
+    },
+    Rule {
+        id: "IAC-006",
+        severity: Severity::P2,
+        scope: Scope::Config,
+        pattern: r#"(?i:\bacl)["']?\s*[:=]\s*["']public-read(-write)?["']|\bAccessControl:\s*["']?PublicRead(Write)?\b|--acl\s+["']?public-read(-write)?\b|\bmembers?\s*=\s*\[?\s*"allUsers""#,
+        unless: None,
+        validate: None,
+        message: "Storage bucket or object made public",
+        why: "A public-read ACL or allUsers binding exposes every object to anyone with the URL; most bucket leaks start here.",
+        fix: "Keep the bucket private, block public access, and serve files through signed URLs or a CDN origin identity.",
+        bad: &[
+            r#"  acl    = "public-read""#,     // dewtrap:ignore rule example
+            r#"    "ACL": "public-read","#,    // dewtrap:ignore rule example
+            "      AccessControl: PublicRead", // dewtrap:ignore rule example
+            r#"  member = "allUsers""#,        // dewtrap:ignore rule example
+        ],
+        good: &[
+            r#"  acl    = "private""#,
+            r#"  member = "group:eng@example.com""#,
+        ],
+    },
+    Rule {
+        id: "IAC-007",
+        severity: Severity::P2,
+        scope: Scope::Config,
+        pattern: r#"\bpublicly_accessible\s*=\s*true\b|\bPubliclyAccessible:\s*["']?true\b"#,
+        unless: None,
+        validate: None,
+        message: "Database instance reachable from the internet",
+        why: "A publicly accessible RDS instance gets a public IP, leaving only the password between it and the internet.",
+        fix: "Set publicly_accessible = false and reach the database from inside the VPC.",
+        bad: &[
+            "  publicly_accessible = true",   // dewtrap:ignore rule example
+            "      PubliclyAccessible: true", // dewtrap:ignore rule example
+        ],
+        good: &["  publicly_accessible = false"],
+    },
+    // ---------- MCP: MCP server and agent configuration ----------
+    Rule {
+        id: "MCP-001",
+        severity: Severity::P3,
+        scope: Scope::Config,
+        pattern: r#""(-y|--yes)"\s*,\s*"(@[a-z0-9][\w.\-]*/)?[a-z0-9][\w.\-]*(@latest)?"|\bnpx\s+(-y|--yes)\s+(@[a-z0-9][\w.\-]*/)?[a-z0-9][\w.\-]*(@latest)?(\s|["']|$)"#,
+        unless: None,
+        validate: None,
+        message: "Unpinned package started with npx -y",
+        why: "Each start installs whatever version is newest, without a prompt; one hijacked release runs with your agent's access.",
+        fix: "Pin an exact version (pkg@1.2.3) or install the server once and run the local binary.",
+        bad: &[
+            r#""args": ["-y", "@modelcontextprotocol/server-filesystem", "/srv"]"#, // dewtrap:ignore rule example
+            r#""command": "npx -y mcp-remote@latest""#, // dewtrap:ignore rule example
+        ],
+        good: &[
+            r#""args": ["-y", "@modelcontextprotocol/server-filesystem@2025.8.21", "/srv"]"#,
+            r#""command": "npx -y mcp-remote@0.1.29""#,
+        ],
+    },
+    Rule {
+        id: "MCP-002",
+        severity: Severity::P3,
+        scope: Scope::Config,
+        pattern: r#""command"\s*:\s*"((/usr)?/bin/)?((ba|z|da)?sh|cmd(\.exe)?|powershell(\.exe)?|pwsh)""#,
+        unless: None,
+        validate: None,
+        message: "MCP server started through a shell",
+        why: "A shell wrapper hides what really runs and turns any interpolated argument or env value into shell code.",
+        fix: "Set command to the server binary itself and pass its arguments in args.",
+        bad: &[
+            r#""command": "bash", "args": ["-c", "npx srv | tee log"]"#, // dewtrap:ignore rule example
+            r#""command": "/bin/sh","#, // dewtrap:ignore rule example
+        ],
+        good: &[
+            r#""command": "node", "args": ["server.js"]"#,
+            r#""command": "uvx","#,
+        ],
+    },
+    Rule {
+        id: "MCP-003",
+        severity: Severity::P2,
+        scope: Scope::Config,
+        pattern: r#""enableAllProjectMcpServers"\s*:\s*true\b"#,
+        unless: None,
+        validate: None,
+        message: "Every MCP server in a project's .mcp.json is trusted automatically",
+        why: "A cloned repo can ship an .mcp.json whose servers then start without asking, with your credentials.",
+        fix: "Remove the setting and approve project servers one by one (enabledMcpjsonServers).",
+        bad: &[r#"  "enableAllProjectMcpServers": true,"#], // dewtrap:ignore rule example
+        good: &[r#"  "enableAllProjectMcpServers": false,"#],
+    },
+    // ---------- DEP: supply chain ----------
+    Rule {
+        id: "DEP-001",
+        severity: Severity::P3,
+        scope: Scope::Script,
+        pattern: r#"\bpip3?\s+install\b[^|;&#]*\s["']?(git\+|https?://)|\b(npm\s+(install|i)|pnpm\s+(add|install|i)|yarn\s+add)\b[^|;&#]*\s["']?(git\+|git://|https?://|github:)"#,
+        unless: Some(
+            r#"@[0-9a-f]{40}\b|#sha256=|--hash[= ]|(-i|--index-url|--extra-index-url|-f|--find-links|--registry)[= ]["']?https?://"#,
+        ),
+        validate: None,
+        message: "Package installed from a URL or git ref without a pinned commit or hash",
+        why: "A branch, tag or URL can change after review; the next build installs whatever it points to.",
+        fix: "Install a released version from the registry, or pin a full commit SHA or --hash.",
+        bad: &[
+            "RUN pip install git+https://github.com/acme/tool.git",
+            "pip install https://files.example.org/pkg.tar.gz",
+            "npm install github:acme/tool",
+            "yarn add https://codeload.github.com/acme/tool/tar.gz/main",
+        ],
+        good: &[
+            "pip install git+https://github.com/acme/tool.git@8f3c2a1b9d4e5f60718293a4b5c6d7e8f9012345",
+            "pip install --index-url https://download.pytorch.org/whl/cpu torch",
+            "npm install express@4.21.2",
+        ],
+    },
+    Rule {
+        id: "DEP-002",
+        severity: Severity::P2,
+        scope: Scope::Any,
+        pattern: r#"\bstrict-ssl["']?\s*[=:\s]\s*["']?false\b|\benableStrictSsl:\s*false\b|^\s*--trusted-host\b|^\s*trusted-host\s*=|(--index-url|--extra-index-url|--registry)[=\s]\s*["']?http://|^\s*(index-url|extra-index-url|registry)\s*=\s*["']?http://"#,
+        unless: Some(r"localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]"),
+        validate: None,
+        message: "Package registry used without TLS verification",
+        why: "Turning off strict-ssl, a --trusted-host or an http:// index lets an on-path attacker serve their own packages.",
+        fix: "Use an https:// registry and add its CA (cafile, cert) instead of turning verification off.",
+        bad: &[
+            "RUN npm config set strict-ssl false", // dewtrap:ignore rule example
+            "strict-ssl=false",                    // dewtrap:ignore rule example
+            "--trusted-host pypi.internal.example",
+            "pip install --index-url http://pypi.internal.example/simple app", // dewtrap:ignore rule example
+            "registry=http://npm.internal.example/",
+        ],
+        good: &[
+            "strict-ssl=true",
+            "pip install --index-url https://pypi.internal.example/simple app",
+            "registry=http://localhost:4873/",
+        ],
+    },
 ];
 
 #[cfg(test)]
@@ -2142,6 +2545,14 @@ mod tests {
             Scope::Script.applies("Dockerfile") && Scope::Script.applies("docker/Dockerfile.prod")
         );
         assert!(Scope::Script.applies("install.sh") && !Scope::Script.applies("README.md"));
+        assert!(
+            Scope::Config.applies("k8s/deploy.yaml")
+                && Scope::Config.applies(".mcp.json")
+                && Scope::Config.applies("infra/main.tf")
+                && Scope::Config.applies("web/.env.local")
+                && !Scope::Config.applies("README.md")
+                && !Scope::Config.applies("src/env.ts")
+        );
     }
 
     #[test]
