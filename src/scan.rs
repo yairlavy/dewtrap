@@ -5,6 +5,7 @@ use crate::rules::{RULES, Rule, Severity};
 use rayon::prelude::*;
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use serde::Serialize;
+use std::sync::OnceLock;
 
 /// Files larger than this are skipped: generated bundles and data dumps, not hand-written code.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
@@ -30,23 +31,32 @@ pub struct Source {
 }
 
 pub struct Engine {
-    set: RegexSet,
+    set: OnceLock<RegexSet>,
+    /// One smaller set per file kind, built on first use so a one-file hook run compiles only one.
+    groups: Vec<(Vec<usize>, OnceLock<RegexSet>)>,
     patterns: Vec<Regex>,
     unless: Vec<Option<Regex>>,
 }
 
 impl Engine {
     pub fn new() -> Self {
-        // ~100 patterns overflow the default 2 MiB lazy-DFA cache and fall back to the slow engine.
-        let set = RegexSetBuilder::new(RULES.iter().map(|r| multiline(r.pattern)))
-            .dfa_size_limit(64 << 20)
-            .build()
-            .expect("built-in rules compile");
+        let groups = [
+            "a.py",
+            "a.js",
+            ".github/workflows/a.yml",
+            "a.c",
+            "a.sh",
+            "a.txt",
+        ]
+        .iter()
+        .map(|p| (applicable(p), OnceLock::new()))
+        .collect();
         let compile = |p: &str| Regex::new(&ascii_boundaries(p)).expect("built-in rules compile");
         let patterns = RULES.iter().map(|r| compile(r.pattern)).collect();
         let unless = RULES.iter().map(|r| r.unless.map(compile)).collect();
         Self {
-            set,
+            set: OnceLock::new(),
+            groups,
             patterns,
             unless,
         }
@@ -60,12 +70,22 @@ impl Engine {
     }
 
     pub fn scan(&self, src: &Source) -> Vec<Finding> {
-        let candidates: Vec<usize> = self
-            .set
-            .matches(&src.text)
-            .into_iter()
-            .filter(|&i| RULES[i].scope.applies(&src.path))
-            .collect();
+        let ids = applicable(&src.path);
+        let candidates: Vec<usize> = match self.groups.iter().find(|(g, _)| *g == ids) {
+            Some((g, set)) => set
+                .get_or_init(|| build_set(g))
+                .matches(&src.text)
+                .into_iter()
+                .map(|j| g[j])
+                .collect(),
+            None => self
+                .set
+                .get_or_init(|| build_set(&(0..RULES.len()).collect::<Vec<_>>()))
+                .matches(&src.text)
+                .into_iter()
+                .filter(|i| ids.contains(i))
+                .collect(),
+        };
         if candidates.is_empty() {
             return Vec::new();
         }
@@ -112,6 +132,21 @@ impl Default for Engine {
 }
 
 /// The set runs over whole files, so `^`/`$` must mean line start/end, as they do per line.
+fn build_set(ids: &[usize]) -> RegexSet {
+    // ~100 patterns overflow the default 2 MiB lazy-DFA cache and fall back to the slow engine.
+    RegexSetBuilder::new(ids.iter().map(|&i| multiline(RULES[i].pattern)))
+        .dfa_size_limit(64 << 20)
+        .build()
+        .expect("built-in rules compile")
+}
+
+/// Indices of the rules whose scope covers `path`.
+fn applicable(path: &str) -> Vec<usize> {
+    (0..RULES.len())
+        .filter(|&i| RULES[i].scope.applies(path))
+        .collect()
+}
+
 fn multiline(pattern: &str) -> String {
     format!("(?m:{})", ascii_boundaries(pattern))
 }
@@ -191,6 +226,36 @@ mod tests {
             path: path.into(),
             text: text.into(),
             added: None,
+        }
+    }
+
+    #[test]
+    fn per_kind_sets_find_the_same_as_the_full_set() {
+        let text: String = RULES
+            .iter()
+            .flat_map(|r| r.bad.iter())
+            .map(|b| format!("{b}\n"))
+            .collect();
+        let fast = Engine::new();
+        let mut slow = Engine::new();
+        slow.groups.clear();
+        for path in [
+            "x.py",
+            "x.ts",
+            ".github/workflows/ci.yml",
+            "x.c",
+            "Dockerfile",
+            "README.md",
+        ] {
+            let ids = |e: &Engine| {
+                e.scan(&src(path, &text))
+                    .iter()
+                    .map(|f| (f.line, f.rule_id))
+                    .collect::<Vec<_>>()
+            };
+            let found = ids(&fast);
+            assert!(!found.is_empty(), "{path}");
+            assert_eq!(found, ids(&slow), "{path}");
         }
     }
 
