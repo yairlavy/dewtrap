@@ -278,9 +278,10 @@ fn very_long_names_and_deep_directories() {
     // 255 bytes: the longest single file name most file systems allow.
     let long = format!("{}.py", "n".repeat(252));
     std::fs::write(dir.join(&long), "eval(x)\n").unwrap();
-    // 1000 levels, a ~3000-byte path: deeper than any real tree, still under PATH_MAX.
+    // A ~3000-byte path on Linux (PATH_MAX 4096); macOS caps paths at 1024 bytes.
+    let levels = if cfg!(target_os = "macos") { 250 } else { 1000 };
     let mut deep = dir.clone();
-    for _ in 0..1000 {
+    for _ in 0..levels {
         deep.push("dd");
     }
     std::fs::create_dir_all(&deep).unwrap();
@@ -310,7 +311,8 @@ const NAMES: &[&str] = &[
 ];
 
 #[cfg(unix)]
-fn hostile_names_repo(name: &str) -> PathBuf {
+/// Returns the repo and whether the invalid-UTF-8 name could be created (macOS APFS refuses it).
+fn hostile_names_repo(name: &str) -> (PathBuf, bool) {
     use std::os::unix::ffi::OsStrExt;
     let dir = repo(name);
     std::fs::write(dir.join("base.py"), "x = 1\n").unwrap();
@@ -320,14 +322,14 @@ fn hostile_names_repo(name: &str) -> PathBuf {
         std::fs::write(dir.join(n), "eval(x)\n").unwrap();
     }
     let bad = std::ffi::OsStr::from_bytes(b"bad\xff.py");
-    std::fs::write(dir.join(bad), "eval(x)\n").unwrap();
-    dir
+    let bad_created = std::fs::write(dir.join(bad), "eval(x)\n").is_ok();
+    (dir, bad_created)
 }
 
 #[cfg(unix)]
 #[test]
 fn hostile_file_names_in_directory_mode() {
-    let dir = hostile_names_repo("names-dir");
+    let (dir, bad_created) = hostile_names_repo("names-dir");
     let text = String::from_utf8(dewtrap(&dir, &["scan"]).stdout).unwrap();
     assert!(
         !text
@@ -336,10 +338,13 @@ fn hostile_file_names_in_directory_mode() {
         "{text:?}"
     );
     // Every name sits on one report line: a newline in a name cannot forge another finding.
-    assert_eq!(text.lines().count(), 3 * (NAMES.len() + 1) + 1, "{text}");
+    let expected = NAMES.len() + usize::from(bad_created);
+    assert_eq!(text.lines().count(), 3 * expected + 1, "{text}");
 
     let mut want: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
-    want.push("bad\u{fffd}.py".into());
+    if bad_created {
+        want.push("bad\u{fffd}.py".into());
+    }
     want.sort();
     assert_eq!(files(&json(&dir, &["scan"])), want);
 
@@ -365,7 +370,7 @@ fn hostile_file_names_in_directory_mode() {
 #[cfg(unix)]
 #[test]
 fn hostile_file_names_in_staged_and_diff_modes() {
-    let dir = hostile_names_repo("names-git");
+    let (dir, _) = hostile_names_repo("names-git");
     git(&dir, &["add", "-A"]);
     let mut want: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
     want.sort();
