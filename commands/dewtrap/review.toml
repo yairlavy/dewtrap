@@ -1,0 +1,5 @@
+description = "Security review checklist for the current change, alongside dewtrap"
+prompt = """
+Use the `secure-code-review` skill from the dewtrap extension and follow its steps.
+Arguments from the user (may be empty): {{args}}
+"""

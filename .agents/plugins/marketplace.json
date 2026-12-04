@@ -1,0 +1,12 @@
+{
+  "name": "dewtrap",
+  "interface": { "displayName": "dewtrap" },
+  "plugins": [
+    {
+      "name": "dewtrap",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

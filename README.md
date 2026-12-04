@@ -11,7 +11,9 @@
   <img alt="Linux supported" src="https://img.shields.io/badge/Linux-supported-2ea44f?logo=linux&logoColor=white">
   <img alt="macOS supported" src="https://img.shields.io/badge/macOS-supported-2ea44f?logo=apple&logoColor=white">
   <img alt="Windows supported" src="https://img.shields.io/badge/Windows-supported-2ea44f?logo=windows&logoColor=white">
-  <a href="docs/claude-code-integration.md"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
+  <a href="#coding-agents"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
+  <a href="#coding-agents"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8A2BE2"></a>
+  <a href="#coding-agents"><img alt="Gemini CLI supported" src="https://img.shields.io/badge/Gemini%20CLI-supported-8A2BE2"></a>
   <a href="#rules"><img alt="100 rules" src="https://img.shields.io/badge/rules-100-informational"></a>
 </p>
 
@@ -91,15 +93,19 @@ A baselined secret is still a leaked secret: rotate it.
 result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
 ```
 
-## Claude Code
+## Coding agents
 
-Install it as a plugin (Claude Code 2.1.275 or later):
+The same four skills (`dewtrap-scan`, `dewtrap-fix`, `dewtrap-setup`, `secure-code-review`, in `skills/`) ship as a plugin for each agent:
 
-```text
-/plugin install dewtrap --marketplace yairlavy/dewtrap
-```
+| Agent | Install |
+|---|---|
+| Claude Code (2.1.275+) | `/plugin install dewtrap --marketplace yairlavy/dewtrap` (also adds the `dewtrap-reviewer`, `dewtrap-fixer` and `rule-author` subagents) |
+| Codex | `codex plugin marketplace add yairlavy/dewtrap`, then install **dewtrap** from `/plugins` |
+| Gemini CLI | `gemini extensions install https://github.com/yairlavy/dewtrap` (adds `/dewtrap:scan`, `/dewtrap:fix`, `/dewtrap:setup`, `/dewtrap:review`) |
 
-The plugin bundles the skills and subagents in `.claude/`, which you can also copy into any repo: `/dewtrap-scan`, `/dewtrap-fix`, `/dewtrap-setup`, `/secure-code-review`, plus `dewtrap-reviewer` (read-only), `dewtrap-fixer` and `rule-author`. See [docs/claude-code-integration.md](docs/claude-code-integration.md), including hooks that rescan every file Claude edits.
+### Claude Code details
+
+The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/`, which you can also copy into any repo: `/dewtrap-scan`, `/dewtrap-fix`, `/dewtrap-setup`, `/secure-code-review`, plus `dewtrap-reviewer` (read-only), `dewtrap-fixer` and `rule-author`. See [docs/claude-code-integration.md](docs/claude-code-integration.md), including hooks that rescan every file Claude edits.
 
 ## Rules
 

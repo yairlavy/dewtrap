@@ -1,0 +1,5 @@
+description = "Scan the current change with dewtrap and explain the findings"
+prompt = """
+Use the `dewtrap-scan` skill from the dewtrap extension and follow its steps.
+Arguments from the user (may be empty): {{args}}
+"""
