@@ -279,7 +279,7 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
                 .strip_prefix("./")
                 .unwrap_or(p)
                 .to_string_lossy()
-                .replace('\\', "/");
+                .replace(std::path::MAIN_SEPARATOR, "/"); // on Unix a backslash is part of the name
             scan::load(p, shown)
         })
         .collect()
@@ -308,11 +308,15 @@ fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
     }
     for (name, body) in hooks {
         let path = dir.join(name);
-        if path.exists() && !force {
-            bail!(
-                "{} exists; rerun with --force to replace it",
-                path.display()
-            );
+        // symlink_metadata: a dangling symlink counts too, and is replaced, never written through.
+        if path.symlink_metadata().is_ok() {
+            if !force {
+                bail!(
+                    "{} exists; rerun with --force to replace it",
+                    path.display()
+                );
+            }
+            std::fs::remove_file(&path)?;
         }
         std::fs::write(&path, body)?;
         #[cfg(unix)]

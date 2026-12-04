@@ -212,7 +212,14 @@ pub fn fingerprint(rule_id: &str, path: &str, line: &str) -> String {
 
 /// Reads a file for scanning; `None` for binary, oversized or unreadable files.
 pub fn load(path: &std::path::Path, display: String) -> Option<Source> {
-    let bytes = std::fs::read(path).ok()?;
+    use std::io::Read;
+    // Never read past the cap: a huge or sparse file would otherwise be loaded whole into memory.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     from_bytes(display, &bytes, None)
 }
 
