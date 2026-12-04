@@ -2,6 +2,7 @@
 //! rules run line by line. Files are scanned in parallel with rayon.
 
 use crate::rules::{RULES, Rule, Severity};
+use crate::suppress::{self, Day};
 use rayon::prelude::*;
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use serde::Serialize;
@@ -36,6 +37,8 @@ pub struct Engine {
     groups: Vec<(Vec<usize>, OnceLock<Sets>)>,
     patterns: Vec<Regex>,
     unless: Vec<Option<Regex>>,
+    today: Day,
+    require_reason: bool,
 }
 
 impl Engine {
@@ -59,7 +62,15 @@ impl Engine {
             groups,
             patterns,
             unless,
+            today: suppress::today(),
+            require_reason: false,
         }
+    }
+
+    /// Make suppressions without `reason="..."` silence nothing.
+    pub fn require_reason(mut self, yes: bool) -> Self {
+        self.require_reason = yes;
+        self
     }
 
     pub fn scan_all(&self, sources: &[Source]) -> Vec<Finding> {
@@ -100,7 +111,7 @@ impl Engine {
                 };
                 if self.unless[i].as_ref().is_some_and(|u| u.is_match(line))
                     || rule.validate.is_some_and(|v| !v(m.as_str()))
-                    || suppressed(line, rule.id)
+                    || suppress::suppressed(line, rule.id, self.today, self.require_reason)
                 {
                     continue;
                 }
@@ -169,17 +180,6 @@ fn multiline(pattern: &str) -> String {
 /// are ASCII, so an ASCII word boundary finds the same matches much faster.
 fn ascii_boundaries(pattern: &str) -> String {
     pattern.replace(r"\b", r"(?-u:\b)")
-}
-
-/// `dewtrap:ignore` silences every rule on the line; `dewtrap:ignore SEC-006` silences one.
-fn suppressed(line: &str, id: &str) -> bool {
-    line.split_once("dewtrap:ignore").is_some_and(|(_, rest)| {
-        let ids: Vec<&str> = rest
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|t| !t.is_empty())
-            .collect();
-        ids.is_empty() || ids.contains(&id) || !ids[0].contains('-')
-    })
 }
 
 fn snippet(rule: &Rule, line: &str) -> String {
@@ -311,6 +311,13 @@ mod tests {
         assert_eq!(
             e.scan(&src("a.py", "eval(x)  # dewtrap:ignore SEC-001"))
                 .len(),
+            1
+        );
+        let expired = "eval(x)  # dewtrap:ignore INJ-005 expires=2000-01-01";
+        assert_eq!(e.scan(&src("a.py", expired)).len(), 1);
+        let unexplained = "eval(x)  # dewtrap:ignore INJ-005";
+        assert_eq!(
+            e.require_reason(true).scan(&src("a.py", unexplained)).len(),
             1
         );
     }

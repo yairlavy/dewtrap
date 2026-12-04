@@ -3,7 +3,9 @@
 //! The binary in `main.rs` is a thin CLI over these modules.
 #![forbid(unsafe_code)]
 
+pub mod config;
 pub mod git;
 pub mod report;
 pub mod rules;
 pub mod scan;
+pub mod suppress;

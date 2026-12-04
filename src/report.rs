@@ -26,7 +26,7 @@ pub fn text(findings: &[Finding]) -> String {
 
 /// Scanned text goes to a terminal: escape control and bidi characters so a file cannot
 /// clear the screen, hide lines or reorder what the user reads.
-fn printable(s: &str) -> String {
+pub(crate) fn printable(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\t' => c.to_string(),
@@ -52,12 +52,14 @@ pub fn summary(findings: &[Finding]) -> String {
     )
 }
 
-pub fn json(findings: &[Finding]) -> String {
+/// `config_warnings` carries [`crate::config::Config::warnings`], so tools see a weakened scan.
+pub fn json(findings: &[Finding], config_warnings: &[String]) -> String {
     // Bump schema_version on any breaking change to this shape; adding fields is not breaking.
     let v = json!({
         "schema_version": 1,
         "tool": "dewtrap",
         "version": env!("CARGO_PKG_VERSION"),
+        "config_warnings": config_warnings,
         "findings": findings
     });
     serde_json::to_string_pretty(&v).expect("findings serialize")

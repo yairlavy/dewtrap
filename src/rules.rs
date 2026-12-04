@@ -4,9 +4,9 @@
 //! shortcut: rules are single-line regexes (no AST, no taint), upgrade the LLM/INJ families to
 //! tree-sitter + intra-file taint in milestone M2 of the Design Doc.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Severity {
     P0,
     P1,

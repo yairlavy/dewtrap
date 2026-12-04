@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use dewtrap::config::Config;
 use dewtrap::rules::{RULES, Severity};
 use dewtrap::scan::{self, Engine, Finding, Source};
 use dewtrap::{git, report};
@@ -51,9 +52,19 @@ struct ScanArgs {
     /// Write the report here instead of stdout.
     #[arg(long, short)]
     output: Option<PathBuf>,
-    /// Exit with 1 when a finding is at or above this severity.
-    #[arg(long, default_value = "P1")]
-    fail_on: Severity,
+    /// Exit with 1 when a finding is at or above this severity [default: P1, or `fail_on` in
+    /// .dewtrap.toml].
+    #[arg(long)]
+    fail_on: Option<Severity>,
+    /// Use this config file instead of the nearest .dewtrap.toml.
+    #[arg(long, value_name = "PATH", conflicts_with = "no_config")]
+    config: Option<PathBuf>,
+    /// Ignore .dewtrap.toml.
+    #[arg(long)]
+    no_config: bool,
+    /// Suppressions without reason="..." do not suppress.
+    #[arg(long)]
+    require_reason: bool,
     /// Ignore findings whose fingerprint is listed in this file.
     #[arg(long)]
     baseline: Option<PathBuf>,
@@ -125,22 +136,56 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
+/// The config to use: `--config`, else the nearest `.dewtrap.toml` from `start`, unless `--no-config`.
+fn load_config(args: &ScanArgs, start: &Path) -> Result<Option<Config>> {
+    if args.no_config {
+        return Ok(None);
+    }
+    let config = match &args.config {
+        Some(path) => Some(Config::load(path, false)?),
+        None => Config::find(start)
+            .map(|path| Config::load(&path, true))
+            .transpose()?,
+    };
+    for w in config.iter().flat_map(Config::warnings) {
+        eprintln!("dewtrap: warning: {w}");
+    }
+    Ok(config)
+}
+
 fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
-    let sources = if args.staged || args.diff.is_some() {
+    let (sources, config) = if args.staged || args.diff.is_some() {
         let root = git::root()?;
+        let config = load_config(&args, &root)?;
         let ignore = ignore_file(&root);
         let target = match &args.diff {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
         };
-        git::sources(&root, &target, |p| {
+        let sources = git::sources(&root, &target, |p| {
             !ignore.matched_path_or_any_parents(p, false).is_ignore()
-        })?
+                && !config
+                    .as_ref()
+                    .is_some_and(|c| c.excluded(&root.join(p), false))
+        })?;
+        (sources, config)
     } else {
-        walk(&args.paths)
+        let start = args.paths.first().map_or(Path::new("."), PathBuf::as_path);
+        let config = load_config(&args, start)?;
+        (walk(&args.paths, config.clone()), config)
     };
 
-    let mut findings = Engine::new().scan_all(&sources);
+    let mut findings = Engine::new()
+        .require_reason(args.require_reason)
+        .scan_all(&sources);
+    let warnings = config.as_ref().map(Config::warnings).unwrap_or_default();
+    if let Some(c) = &config {
+        c.apply(&mut findings);
+    }
+    let fail_on = args
+        .fail_on
+        .or(config.as_ref().and_then(Config::fail_on))
+        .unwrap_or(Severity::P1);
 
     if let Some(path) = &args.write_baseline {
         let mut fps: Vec<&str> = findings.iter().map(|f| f.fingerprint.as_str()).collect();
@@ -164,7 +209,7 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
 
     let out = match args.format {
         Format::Text => report::text(&findings),
-        Format::Json => report::json(&findings),
+        Format::Json => report::json(&findings, &warnings),
         Format::Sarif => report::sarif(&findings),
         Format::Md => report::markdown(&findings),
     };
@@ -175,7 +220,7 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
         }
         None => print!("{out}"),
     }
-    Ok(if fails(&findings, args.fail_on) {
+    Ok(if fails(&findings, fail_on) {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
@@ -192,9 +237,13 @@ fn ignore_file(root: &Path) -> Gitignore {
     b.build().unwrap_or_else(|_| Gitignore::empty())
 }
 
-/// Walks paths honoring .gitignore and .dewtrapignore. Hidden files are scanned (.github, .cursor
-/// rules), `.git` is not, and symlinks are never followed.
-fn walk(paths: &[PathBuf]) -> Vec<Source> {
+/// Walks paths honoring .gitignore, .dewtrapignore and the config's excludes. Hidden files are
+/// scanned (.github, .cursor rules), `.git` is not, and symlinks are never followed.
+fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
+    // Excludes are relative to the config's directory, so match them against absolute paths.
+    let cwd = std::env::current_dir()
+        .and_then(|d| d.canonicalize())
+        .unwrap_or_default();
     let default = [PathBuf::from(".")];
     let paths = if paths.is_empty() {
         &default[..]
@@ -209,7 +258,13 @@ fn walk(paths: &[PathBuf]) -> Vec<Source> {
         .follow_links(false)
         .require_git(false)
         .add_custom_ignore_filename(IGNORE_FILE)
-        .filter_entry(|e| e.file_name() != ".git");
+        .filter_entry(move |e| {
+            e.file_name() != ".git"
+                && !config.as_ref().is_some_and(|c| {
+                    let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+                    c.excluded(&cwd.join(e.path()), is_dir)
+                })
+        });
     let files: Vec<PathBuf> = b
         .build()
         .filter_map(Result::ok)
