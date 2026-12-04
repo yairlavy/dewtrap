@@ -49,6 +49,7 @@ impl Engine {
             ".github/workflows/a.yml",
             "a.c",
             "a.sh",
+            "a.yaml",
             "a.txt",
         ]
         .iter()
@@ -266,6 +267,7 @@ mod tests {
             ".github/workflows/ci.yml",
             "x.c",
             "Dockerfile",
+            "k8s.yaml",
             "README.md",
         ] {
             let ids = |e: &Engine| {

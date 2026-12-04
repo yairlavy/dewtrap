@@ -14,7 +14,7 @@
   <a href="#coding-agents"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Gemini CLI supported" src="https://img.shields.io/badge/Gemini%20CLI-supported-8A2BE2"></a>
-  <a href="#rules"><img alt="119 rules" src="https://img.shields.io/badge/rules-119-informational"></a>
+  <a href="#rules"><img alt="137 rules" src="https://img.shields.io/badge/rules-137-informational"></a>
 </p>
 
 Fast, fully local code scanner for AI-era codebases. Catches prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code. One Rust binary, no network. Outputs SARIF and a fix plan an AI agent can turn into a PR.
@@ -173,6 +173,11 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `SEC-004` | P0 | GitHub token in source |
 | `SEC-005` | P0 | Slack token in source |
 | `SEC-006` | P1 | Hard-coded credential (entropy-checked) |
+| `SEC-007` | P1 | Database connection string with an inline password |
+| `SEC-008` | P0 | Stripe live secret key in source |
+| `SEC-009` | P1 | Google API key in source |
+| `SEC-010` | P1 | Slack incoming webhook URL in source |
+| `SEC-011` | P1 | Secret assigned to an environment-style variable (JWT_SECRET, *_API_KEY, MCP env) |
 | `INJ-001` | P1 | SQL built with string formatting (Python) |
 | `INJ-002` | P1 | SQL built with template string or concatenation (JS/TS) |
 | `INJ-003` | P1 | Shell command built from data (Python) |
@@ -222,13 +227,14 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `WEB-018` | P3 | Clickjacking protection turned off |
 | `WEB-019` | P3 | HTTPS hardening turned off |
 | `WEB-020` | P2 | Uploaded file saved under the client's file name |
+| `WEB-021` | P2 | Secret-named variable with a public frontend prefix (NEXT_PUBLIC_, VITE_, REACT_APP_) |
 | `FS-001` | P2 | Predictable temporary file name |
 | `FS-002` | P2 | File made world-writable (Python/JS) |
 | `FS-003` | P2 | chmod world-writable in shell scripts and Dockerfiles |
 | `FS-004` | P3 | Check-then-use on a file (TOCTOU) |
 | `FS-005` | P2 | Archive extracted without a path filter (zip slip) |
 | `SH-001` | P2 | TLS certificate check disabled in a shell command |
-| `SH-002` | P2 | Remote script piped straight into a shell |
+| `SH-002` | P2 | Remote script piped straight into a shell or interpreter |
 | `SH-003` | P2 | Download over plain HTTP |
 | `SH-004` | P2 | Current directory or empty entry in PATH |
 | `SH-005` | P2 | rm -rf on a variable that may be empty |
@@ -286,6 +292,18 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `ERR-002` | P3 | String thrown instead of an Error |
 | `ERR-003` | P3 | Promise error swallowed |
 | `ERR-004` | P3 | Stack trace sent in the HTTP response |
+| `IAC-001` | P3 | Base image without a version tag or on :latest |
+| `IAC-002` | P3 | Dockerfile ADD fetches a remote URL without a checksum |
+| `IAC-003` | P2 | Pod or service shares host namespaces or mounts a host path |
+| `IAC-004` | P2 | Container explicitly runs as root |
+| `IAC-005` | P3 | Firewall ingress open to the whole internet (0.0.0.0/0) |
+| `IAC-006` | P2 | Storage bucket or object made public |
+| `IAC-007` | P2 | Database instance reachable from the internet |
+| `MCP-001` | P3 | Unpinned package started with npx -y |
+| `MCP-002` | P3 | MCP server started through a shell |
+| `MCP-003` | P2 | Every MCP server in a project's .mcp.json is trusted automatically |
+| `DEP-001` | P3 | Package installed from a URL or git ref without a pinned commit or hash |
+| `DEP-002` | P2 | Package registry used without TLS verification |
 
 Every rule carries its own flagged and fine examples, and `cargo test` fails if a rule misses one or flags the other.
 

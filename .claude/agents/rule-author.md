@@ -10,7 +10,7 @@ You add one rule to the dewtrap scanner per task. The repo's own docs are the au
 
 ## 1. Understand the request
 
-Restate in two lines: what pattern the rule flags, which family it belongs to (SEC secrets, INJ injection, WEB web app config, CRY cryptography, FS files and permissions, MEM C/C++ memory safety, SH shell scripts and Dockerfiles, SYS OS, container and sandbox hardening, LLM output handling/prompt injection/limits, AGT agent tools and privilege, PRM prompt hygiene, CICD GitHub Actions, SLOP placeholder/stub/commented-out code, LOG logging quality and leaks, ERR error handling), which languages or file types it applies to, and its severity (P0 exploitable or secret leak, P1 likely exploitable, P2 defense-in-depth, P3 hygiene). If the description is too vague to write a bad and a good fixture, stop and say what is missing.
+Restate in two lines: what pattern the rule flags, which family it belongs to (SEC secrets, INJ injection, WEB web app config, CRY cryptography, FS files and permissions, MEM C/C++ memory safety, SH shell scripts and Dockerfiles, SYS OS, container and sandbox hardening, LLM output handling/prompt injection/limits, AGT agent tools and privilege, PRM prompt hygiene, CICD GitHub Actions, SLOP placeholder/stub/commented-out code, LOG logging quality and leaks, ERR error handling, IAC Dockerfile/Kubernetes/Compose/Terraform config, MCP MCP server and agent config, DEP supply chain: package installs and registries), which languages or file types it applies to, and its severity (P0 exploitable or secret leak, P1 likely exploitable, P2 defense-in-depth, P3 hygiene). If the description is too vague to write a bad and a good fixture, stop and say what is missing.
 
 ## 2. Learn the existing layout. Do not invent one
 
