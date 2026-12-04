@@ -11,12 +11,33 @@ pub fn text(findings: &[Finding]) -> String {
         let _ = writeln!(
             s,
             "{}:{}:{}  {:?} {}  {}",
-            f.file, f.line, f.column, f.severity, f.rule_id, f.message
+            printable(&f.file),
+            f.line,
+            f.column,
+            f.severity,
+            f.rule_id,
+            f.message
         );
-        let _ = writeln!(s, "    {}\n    fix: {}", f.snippet, f.fix);
+        let _ = writeln!(s, "    {}\n    fix: {}", printable(&f.snippet), f.fix);
     }
     let _ = writeln!(s, "{}", summary(findings));
     s
+}
+
+/// Scanned text goes to a terminal: escape control and bidi characters so a file cannot
+/// clear the screen, hide lines or reorder what the user reads.
+fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\t' => c.to_string(),
+            c if c.is_control()
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
+            {
+                format!("\\u{{{:x}}}", c as u32)
+            }
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 pub fn summary(findings: &[Finding]) -> String {
@@ -143,6 +164,22 @@ mod tests {
             1
         );
         assert!(r["partialFingerprints"]["dewtrap/v1"].is_string());
+    }
+
+    #[test]
+    fn text_output_escapes_terminal_control_characters() {
+        let found = Engine::new().scan(&Source {
+            path: "a\u{1b}[2J.py".into(),
+            text: "eval(x) # \u{1b}]0;owned\u{7}\u{202e}\n".into(),
+            added: None,
+        });
+        let out = text(&found);
+        assert!(
+            !out.chars()
+                .any(|c| c == '\u{1b}' || c == '\u{7}' || c == '\u{202e}'),
+            "{out}"
+        );
+        assert!(out.contains("\\u{1b}"));
     }
 
     #[test]

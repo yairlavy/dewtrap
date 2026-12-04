@@ -13,8 +13,9 @@ pub enum Target {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    // The scanned repo is untrusted: its local config must not make git run commands for us.
     let out = Command::new("git")
-        .args(["-c", "core.quotePath=false"])
+        .args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(root)
         .output()
@@ -42,6 +43,7 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
         "-U0",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
         "--diff-filter=ACMR",
     ];
     match target {
@@ -61,7 +63,8 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
             Target::Staged => format!(":{path}"),
             Target::Since(_) => format!("HEAD:{path}"),
         };
-        let bytes = git(root, &["show", &spec])?;
+        // cat-file is plumbing: raw blob bytes, never a textconv filter.
+        let bytes = git(root, &["cat-file", "blob", &spec])?;
         out.extend(scan::from_bytes(path, &bytes, Some(added)));
     }
     Ok(out)

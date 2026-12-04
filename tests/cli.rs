@@ -142,3 +142,39 @@ fn errors_exit_with_2() {
         Some(2)
     );
 }
+
+/// A repo's local git config must not make dewtrap run commands (fsmonitor, textconv, external diff).
+#[cfg(unix)]
+#[test]
+fn hostile_git_config_runs_nothing() {
+    let dir = repo("hostile-config");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    std::fs::write(dir.join("a.py"), "x = 1\ny = 2\n").unwrap();
+    std::fs::write(dir.join(".gitattributes"), "*.py diff=evil\n").unwrap();
+    git(&dir, &["add", "."]);
+    let marker = |name: &str| dir.join(format!("pwned-{name}"));
+    let touch = |name: &str| format!("touch '{}'; false", marker(name).display());
+    git(&dir, &["config", "core.fsmonitor", &touch("fsmonitor")]);
+    git(&dir, &["config", "diff.external", &touch("external")]);
+    git(
+        &dir,
+        &[
+            "config",
+            "diff.evil.textconv",
+            &format!("sh -c \"{}\"; cat", touch("textconv").replace('\'', "")),
+        ],
+    );
+
+    dewtrap(&dir, &["scan", "--staged"]);
+    git(
+        &dir,
+        &["-c", "core.fsmonitor=false", "commit", "-qm", "second"],
+    );
+    dewtrap(&dir, &["scan", "--diff", "HEAD~1"]);
+
+    for name in ["fsmonitor", "external", "textconv"] {
+        assert!(!marker(name).exists(), "git ran the {name} command");
+    }
+}
