@@ -1,0 +1,5 @@
+description = "Install dewtrap, git hooks and a CI workflow in this repository"
+prompt = """
+Use the `dewtrap-setup` skill from the dewtrap extension and follow its steps.
+Arguments from the user (may be empty): {{args}}
+"""

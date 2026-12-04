@@ -6,10 +6,10 @@ dewtrap ships Claude Code skills and subagents in its own `.claude/` folder. Cop
 
 | Path | Kind | Use |
 |------|------|-----|
-| `.claude/skills/dewtrap-scan/SKILL.md` | skill | `/dewtrap-scan [ref]`: scan staged files or the diff vs main, summarize by severity, explain P0/P1 |
-| `.claude/skills/dewtrap-fix/SKILL.md` | skill | `/dewtrap-fix [findings.json \| ref]`: fix findings one by one and re-scan; never suppresses without asking |
-| `.claude/skills/dewtrap-setup/SKILL.md` | skill | `/dewtrap-setup`: install the binary, git hooks, CI workflow with SARIF upload, baseline. Manual only (`disable-model-invocation: true`) |
-| `.claude/skills/secure-code-review/SKILL.md` | skill | `/secure-code-review [ref]`: manual checklist for what static rules miss (LLM output, prompt injection, agent permissions, CI) |
+| `skills/dewtrap-scan/SKILL.md` | skill | `/dewtrap-scan [ref]`: scan staged files or the diff vs main, summarize by severity, explain P0/P1 |
+| `skills/dewtrap-fix/SKILL.md` | skill | `/dewtrap-fix [findings.json \| ref]`: fix findings one by one and re-scan; never suppresses without asking |
+| `skills/dewtrap-setup/SKILL.md` | skill | `/dewtrap-setup`: install the binary, git hooks, CI workflow with SARIF upload, baseline. Manual only (`disable-model-invocation: true`) |
+| `skills/secure-code-review/SKILL.md` | skill | `/secure-code-review [ref]`: manual checklist for what static rules miss (LLM output, prompt injection, agent permissions, CI) |
 | `.claude/agents/dewtrap-reviewer.md` | subagent | read-only (Read, Grep, Glob, Bash) review of a diff; severity-ordered report |
 | `.claude/agents/dewtrap-fixer.md` | subagent | applies fixes for a findings list and verifies with a re-scan |
 | `.claude/agents/rule-author.md` | subagent | for dewtrap contributors: writes a new rule with bad/good fixtures and runs `cargo test` |
@@ -34,10 +34,10 @@ Commit the copies so everyone on the team gets them. This merges into an existin
 DEWTRAP=/path/to/dewtrap          # a clone of this repo
 cd /path/to/your-repo
 mkdir -p .claude/skills .claude/agents
-cp -R "$DEWTRAP"/.claude/skills/dewtrap-scan \
-      "$DEWTRAP"/.claude/skills/dewtrap-fix \
-      "$DEWTRAP"/.claude/skills/dewtrap-setup \
-      "$DEWTRAP"/.claude/skills/secure-code-review .claude/skills/
+cp -R "$DEWTRAP"/skills/dewtrap-scan \
+      "$DEWTRAP"/skills/dewtrap-fix \
+      "$DEWTRAP"/skills/dewtrap-setup \
+      "$DEWTRAP"/skills/secure-code-review .claude/skills/
 cp "$DEWTRAP"/.claude/agents/dewtrap-reviewer.md \
    "$DEWTRAP"/.claude/agents/dewtrap-fixer.md .claude/agents/
 ```
@@ -51,7 +51,7 @@ Link into your personal folders so every project sees them, and `git pull` in th
 ```sh
 mkdir -p ~/.claude/skills ~/.claude/agents
 for s in dewtrap-scan dewtrap-fix dewtrap-setup secure-code-review; do
-  ln -s "$DEWTRAP/.claude/skills/$s" ~/.claude/skills/$s
+  ln -s "$DEWTRAP/skills/$s" ~/.claude/skills/$s
 done
 ln -s "$DEWTRAP/.claude/agents/dewtrap-reviewer.md" ~/.claude/agents/
 ln -s "$DEWTRAP/.claude/agents/dewtrap-fixer.md" ~/.claude/agents/

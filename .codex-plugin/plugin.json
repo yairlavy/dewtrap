@@ -1,0 +1,11 @@
+{
+  "name": "dewtrap",
+  "version": "0.1.0",
+  "description": "Scan changes for security and AI-code problems with dewtrap, fix findings one at a time, set up hooks and CI, and run a security review checklist.",
+  "author": { "name": "Yair Lavy", "url": "https://github.com/yairlavy" },
+  "homepage": "https://github.com/yairlavy/dewtrap",
+  "repository": "https://github.com/yairlavy/dewtrap",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["security", "sast", "code-review", "llm-security", "prompt-injection", "secrets", "pre-commit"],
+  "skills": "./skills/"
+}

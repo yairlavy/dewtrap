@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-This file is for AI coding agents (Codex, Claude Code, Cursor and others) working **on the dewtrap repository**. For using dewtrap in your own project, see the README and `.claude/`.
+This file is for AI coding agents (Codex, Claude Code, Cursor and others) working **on the dewtrap repository**. For using dewtrap in your own project, see the README; the agent skills live in `skills/` and are shipped as plugins for Claude Code, Codex and Gemini CLI.
 
 ## What this is
 
@@ -14,6 +14,9 @@ dewtrap is a fast, fully local security and code-quality scanner written in Rust
 | `src/report.rs` | text, JSON, SARIF 2.1.0 and Markdown fix plan |
 | `src/main.rs` | CLI (clap), file walking, hook install |
 | `tests/cli.rs` | End-to-end tests against temporary git repos |
+| `tests/plugins.rs` | Keeps the plugin manifests valid and on the crate version |
+| `skills/` | Agent skills shared by every plugin |
+| `.claude-plugin/`, `.codex-plugin/` + `.agents/plugins/`, `gemini-extension.json` + `GEMINI.md` + `commands/` | Plugin packaging for Claude Code, Codex and Gemini CLI. Bump their `version` together with `Cargo.toml` |
 
 ## Before you finish any change
 

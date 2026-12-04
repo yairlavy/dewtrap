@@ -18,10 +18,10 @@
       "license": "MIT OR Apache-2.0",
       "keywords": ["security", "sast", "code-review", "llm-security", "prompt-injection", "secrets", "pre-commit"],
       "skills": [
-        "./.claude/skills/dewtrap-scan",
-        "./.claude/skills/dewtrap-fix",
-        "./.claude/skills/dewtrap-setup",
-        "./.claude/skills/secure-code-review"
+        "./skills/dewtrap-scan",
+        "./skills/dewtrap-fix",
+        "./skills/dewtrap-setup",
+        "./skills/secure-code-review"
       ],
       "agents": [
         "./.claude/agents/dewtrap-reviewer.md",

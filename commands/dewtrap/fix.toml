@@ -1,0 +1,5 @@
+description = "Fix dewtrap findings one at a time and re-scan"
+prompt = """
+Use the `dewtrap-fix` skill from the dewtrap extension and follow its steps.
+Arguments from the user (may be empty): {{args}}
+"""

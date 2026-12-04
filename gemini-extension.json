@@ -1,0 +1,6 @@
+{
+  "name": "dewtrap",
+  "version": "0.1.0",
+  "description": "Fast, fully local security scanner for AI-era code: scan changes, fix findings, set up hooks and CI, and run a security review checklist.",
+  "contextFileName": "GEMINI.md"
+}

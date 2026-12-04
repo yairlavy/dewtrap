@@ -15,7 +15,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 - CI on Linux, macOS and Windows; cargo-deny; OpenSSF Scorecard.
 - SECURITY.md, code of conduct, issue templates, Dependabot, AGENTS.md.
 - Release binaries for 6 targets with checksums and build provenance; `install.sh` and `install.ps1`.
-- Claude Code plugin marketplace: `/plugin install dewtrap --marketplace yairlavy/dewtrap`.
+- Plugins for Claude Code (`/plugin install dewtrap --marketplace yairlavy/dewtrap`), Codex (`codex plugin marketplace add yairlavy/dewtrap`) and Gemini CLI (`gemini extensions install https://github.com/yairlavy/dewtrap`), sharing one `skills/` folder.
 
 ### Changed
 
