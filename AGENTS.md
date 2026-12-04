@@ -13,6 +13,8 @@ dewtrap is a fast, fully local security and code-quality scanner written in Rust
 | `src/git.rs` | Staged and diff modes: added line ranges and blob content from git |
 | `src/report.rs` | text, JSON, SARIF 2.1.0 and Markdown fix plan |
 | `src/main.rs` | CLI (clap), file walking, hook install |
+| `src/config.rs` | `.dewtrap.toml`: rule enable/disable, severity overrides, excludes, fail_on; P0 warnings |
+| `src/suppress.rs` | `dewtrap:ignore` parsing: rule IDs, `reason=`, `expires=` |
 | `tests/cli.rs` | End-to-end tests against temporary git repos |
 | `tests/plugins.rs` | Keeps the plugin manifests valid and on the crate version |
 | `skills/` | Agent skills shared by every plugin |

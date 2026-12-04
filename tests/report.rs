@@ -76,7 +76,7 @@ fn markdown_snapshot() {
 
 #[test]
 fn json_snapshot() {
-    let v = without_version(&report::json(&findings()), |v| &mut v["version"]);
+    let v = without_version(&report::json(&findings(), &[]), |v| &mut v["version"]);
     assert_eq!(v["schema_version"], 1);
     check("findings.json", &serde_json::to_string_pretty(&v).unwrap());
 }

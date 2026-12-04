@@ -60,7 +60,7 @@ dewtrap rules                     # list rules
 dewtrap explain LLM-001           # why it matters, how to fix, examples
 ```
 
-Exit codes: `0` clean, `1` a finding at or above `--fail-on` (default `P1`), `2` tool error.
+Exit codes: `0` clean, `1` a finding at or above `--fail-on` (default `P1`, or `fail_on` in `.dewtrap.toml`), `2` tool error, including a bad config.
 
 ### Before every commit and push
 
@@ -125,8 +125,29 @@ A baselined secret is still a leaked secret: rotate it.
 ### Silencing one line
 
 ```python
-result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
+result = eval(expr)  # dewtrap:ignore INJ-005 reason="input is a constant table" expires=2027-06-30
 ```
+
+`dewtrap:ignore` alone silences every rule on the line; with IDs, only those. `reason="..."` and `expires=YYYY-MM-DD` are optional. After the `expires` date (UTC), or with a malformed date, the comment silences nothing and the finding comes back. With `--require-reason`, comments without a `reason="..."` silence nothing.
+
+### Configuration
+
+dewtrap reads `.dewtrap.toml` from the scanned directory or the nearest parent, up to the git root (in `--staged` and `--diff` modes, from the git root). `--config PATH` uses another file and `--no-config` ignores it.
+
+```toml
+[rules]
+disable = ["SLOP-001", "LOG"]   # rule IDs or whole families
+# enable_only = ["SEC", "INJ"]  # if set, only these run (minus `disable`)
+
+[severity]
+"INJ-012" = "P2"                # a rule ID or a family; the rule ID wins
+
+[scan]
+exclude = ["vendor/**", "*.min.js"]   # gitignore syntax, relative to the config file, on top of .dewtrapignore
+fail_on = "P1"                        # default threshold; --fail-on overrides it
+```
+
+Unknown keys, rule IDs or severities stop the scan with exit code `2`. A config that turns off or lowers a P0 rule always prints a warning to stderr, and JSON output lists it in `config_warnings`. A `.dewtrap.toml` that is a symlink is refused.
 
 ## Coding agents
 

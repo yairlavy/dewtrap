@@ -143,6 +143,84 @@ fn errors_exit_with_2() {
     );
 }
 
+#[test]
+fn config_file_and_expiring_suppressions() {
+    let dir = repo("config");
+    std::fs::create_dir_all(dir.join("vendor")).unwrap();
+    std::fs::write(dir.join("vendor/lib.py"), "eval(v)\n").unwrap();
+    std::fs::write(
+        dir.join("a.py"),
+        "eval(x)\nos.system(f\"ping {h}\")  # dewtrap:ignore INJ-003 reason=\"old\" expires=2000-01-01\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(".dewtrap.toml"),
+        "[rules]\ndisable = [\"INJ-005\", \"SEC-001\"]\n\n[severity]\n\"INJ-003\" = \"P3\"\n\n\
+         [scan]\nexclude = [\"vendor/**\"]\nfail_on = \"P2\"\n",
+    )
+    .unwrap();
+
+    let out = dewtrap(&dir, &["scan", "--format", "json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}"); // INJ-003 lowered to P3, under fail_on P2
+    assert!(stderr.contains("disables P0 rules: SEC-001"), "{stderr}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let found: Vec<_> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["rule_id"].as_str().unwrap(),
+                f["severity"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(found, [("INJ-003", "P3")]); // expired suppression; eval and vendor/ are off
+    assert!(
+        v["config_warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("SEC-001")
+    );
+
+    // --fail-on beats the config; --no-config brings back eval, vendor/ and INJ-003 at P1.
+    assert_eq!(
+        dewtrap(&dir, &["scan", "--fail-on", "P3"]).status.code(),
+        Some(1)
+    );
+    let out = dewtrap(&dir, &["scan", "--no-config", "--format", "json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["findings"].as_array().unwrap().len(), 3);
+    assert_eq!(out.status.code(), Some(1));
+
+    // The config is found from a subdirectory and applies to staged scans too.
+    git(&dir, &["add", "."]);
+    let sub = dir.join("vendor");
+    assert_eq!(dewtrap(&sub, &["scan", "--staged"]).status.code(), Some(0));
+
+    std::fs::write(
+        dir.join(".dewtrap.toml"),
+        "[rules]\ndisable = [\"FOO-001\"]\n",
+    )
+    .unwrap();
+    let out = dewtrap(&dir, &["scan"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("dewtrap: error: .dewtrap.toml: unknown rule ID FOO-001"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(dir.join("other.toml"), "[scan]\ncolour = 1\n").unwrap();
+    assert_eq!(
+        dewtrap(&dir, &["scan", "--config", "other.toml"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
 /// A repo's local git config must not make dewtrap run commands (fsmonitor, textconv, external diff).
 #[cfg(unix)]
 #[test]

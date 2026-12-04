@@ -9,6 +9,8 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 - Core scanner: one Rust binary, parallel scan, staged (`--staged`) and diff (`--diff REF`) modes that report only added lines.
 - 119 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD, SLOP, LOG and ERR, each with bad and good examples checked by tests.
 - Output as text, JSON, SARIF 2.1.0 (with stable fingerprints) and a Markdown fix plan for AI agents.
+- `.dewtrap.toml` project config (disable rules or families, severity overrides, excludes, `fail_on`), with a warning when a P0 rule is turned off; `--config`, `--no-config`.
+- Suppressions take `reason="..."` and `expires=YYYY-MM-DD`; an expired one stops hiding the finding; `--require-reason`.
 - Baseline file, inline `dewtrap:ignore` suppression, `--fail-on` threshold, exit codes 0/1/2.
 - `dewtrap hook install` for pre-commit and pre-push; `.pre-commit-hooks.yaml`.
 - Claude Code skills and agents (scan, fix, setup, review, rule authoring).

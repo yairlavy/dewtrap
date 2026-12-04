@@ -1,0 +1,155 @@
+//! Inline suppressions: `dewtrap:ignore [ID...] [reason="..."] [expires=YYYY-MM-DD]`.
+
+/// A date as the number `YYYYMMDD`, so dates compare as integers.
+pub type Day = u32;
+
+/// Today in UTC, from the system clock.
+pub fn today() -> Day {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    civil(secs / 86_400)
+}
+
+/// Days since 1970-01-01 to `YYYYMMDD` (Howard Hinnant's `civil_from_days`).
+fn civil(days: u64) -> Day {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + u64::from(m <= 2);
+    (y * 10_000 + m * 100 + d) as Day
+}
+
+/// `YYYY-MM-DD` to `YYYYMMDD`; `None` if malformed.
+fn parse_day(s: &str) -> Option<Day> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<u32>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    ((1..=12).contains(&m) && (1..=31).contains(&d)).then_some(y * 10_000 + m * 100 + d)
+}
+
+/// Whether a `dewtrap:ignore` comment on `line` silences rule `id` on `today`.
+///
+/// Without IDs (or when free text comes first) it silences every rule. A suppression past its
+/// `expires` date, or with a malformed one, silences nothing, and so does one without a
+/// `reason="..."` when `require_reason` is set.
+pub(crate) fn suppressed(line: &str, id: &str, today: Day, require_reason: bool) -> bool {
+    let Some((_, rest)) = line.split_once("dewtrap:ignore") else {
+        return false;
+    };
+    // The reason may hold spaces, commas and dashes: cut it out before splitting into IDs.
+    let (rest, reason) = match rest.split_once("reason=\"") {
+        Some((before, after)) => match after.split_once('"') {
+            Some((reason, tail)) => (format!("{before} {tail}"), Some(reason)),
+            None => (before.to_string(), Some(after)),
+        },
+        None => (rest.to_string(), None),
+    };
+    if require_reason && reason.is_none_or(|r| r.trim().is_empty()) {
+        return false;
+    }
+    let mut ids = Vec::new();
+    for t in rest
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|t| !t.is_empty())
+    {
+        match t.strip_prefix("expires=") {
+            Some(date) if parse_day(date).is_none_or(|d| d < today) => return false,
+            Some(_) => {}
+            None => ids.push(t),
+        }
+    }
+    ids.is_empty() || ids.contains(&id) || !ids[0].contains('-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TODAY: Day = 20261204;
+
+    fn s(line: &str, id: &str) -> bool {
+        suppressed(line, id, TODAY, false)
+    }
+
+    #[test]
+    fn civil_date_math() {
+        assert_eq!(civil(0), 19700101);
+        assert_eq!(civil(59), 19700301);
+        assert_eq!(civil(11_016), 20000229);
+        assert_eq!(civil(19_722), 20231231);
+        assert_eq!(civil(19_723), 20240101);
+        assert_eq!(civil(20_791), 20261204);
+        assert_eq!(civil(47_540), 21000228);
+        assert_eq!(civil(47_541), 21000301); // 2100 is not a leap year
+    }
+
+    #[test]
+    fn parses_dates_strictly() {
+        assert_eq!(parse_day("2027-01-31"), Some(20270131));
+        for bad in [
+            "2027-13-01",
+            "2027-1-01",
+            "27-01-01",
+            "next-week",
+            "2027-01-00",
+            "",
+        ] {
+            assert_eq!(parse_day(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn plain_and_id_forms_still_work() {
+        assert!(s("eval(x)  # dewtrap:ignore", "INJ-005"));
+        assert!(s(
+            "eval(x)  # dewtrap:ignore INJ-005 trusted input",
+            "INJ-005"
+        ));
+        assert!(s("x  // dewtrap:ignore rule example", "INJ-005"));
+        assert!(s("x  # dewtrap:ignore SEC-001, INJ-005", "INJ-005"));
+        assert!(!s("eval(x)  # dewtrap:ignore SEC-001", "INJ-005"));
+        assert!(!s("eval(x)", "INJ-005"));
+    }
+
+    #[test]
+    fn reason_and_expiry() {
+        let line = r#"# dewtrap:ignore INJ-005 reason="one-off, see #12" expires=2026-12-04"#;
+        assert!(s(line, "INJ-005"));
+        assert!(!s(line, "SEC-001"));
+        assert!(!s(&line.replace("2026-12-04", "2026-12-03"), "INJ-005"));
+        assert!(!s("# dewtrap:ignore INJ-005 expires=soon", "INJ-005"));
+        assert!(s(r#"# dewtrap:ignore reason="trusted-input""#, "INJ-005"));
+        assert!(s("# dewtrap:ignore expires=2027-01-01", "INJ-005"));
+    }
+
+    #[test]
+    fn require_reason() {
+        assert!(!suppressed(
+            "# dewtrap:ignore INJ-005",
+            "INJ-005",
+            TODAY,
+            true
+        ));
+        assert!(!suppressed(
+            r#"# dewtrap:ignore reason="""#,
+            "INJ-005",
+            TODAY,
+            true
+        ));
+        assert!(suppressed(
+            r#"# dewtrap:ignore INJ-005 reason="constant table""#,
+            "INJ-005",
+            TODAY,
+            true
+        ));
+    }
+}
