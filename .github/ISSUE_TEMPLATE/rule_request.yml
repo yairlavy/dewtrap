@@ -1,0 +1,32 @@
+name: Rule request
+description: Propose a new check.
+labels: ["rules", "enhancement"]
+body:
+  - type: textarea
+    id: pattern
+    attributes:
+      label: What should be flagged
+      description: The pattern, the language or file type, and why it is dangerous or low quality.
+    validations:
+      required: true
+  - type: textarea
+    id: bad
+    attributes:
+      label: Bad example
+      description: Code the rule must flag.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: good
+    attributes:
+      label: Good example
+      description: Similar code that is safe and must not be flagged.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: Reference
+      description: CWE, OWASP entry, advisory or write-up, if any.

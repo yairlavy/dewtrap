@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to dewtrap are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Core scanner: one Rust binary, parallel scan, staged (`--staged`) and diff (`--diff REF`) modes that report only added lines.
+- 100 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD and SLOP, each with bad and good examples checked by tests.
+- Output as text, JSON, SARIF 2.1.0 (with stable fingerprints) and a Markdown fix plan for AI agents.
+- Baseline file, inline `dewtrap:ignore` suppression, `--fail-on` threshold, exit codes 0/1/2.
+- `dewtrap hook install` for pre-commit and pre-push; `.pre-commit-hooks.yaml`.
+- Claude Code skills and agents (scan, fix, setup, review, rule authoring).
+- CI on Linux, macOS and Windows; cargo-deny; OpenSSF Scorecard.
+- SECURITY.md, code of conduct, issue templates, Dependabot, AGENTS.md.
+
+### Changed
+
+- Each file runs only the rules for its kind, with sets built on first use (LangChain: 0.50s to 0.31s).
+
+### Fixed
+
+- A scanned repo's local git config (core.fsmonitor, textconv) could make dewtrap run commands.
+- Paths and snippets could carry terminal escape sequences into the text report.
+- CICD-004 skipped `run: ${{ github.event.* }}` and `prompt:` lines.
+- INJ-001 and INJ-002 missed SQL strings that contain a quote.
+
+[Unreleased]: https://github.com/yairlavy/dewtrap/commits/main
