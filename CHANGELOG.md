@@ -28,6 +28,15 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Hostile-repo suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`) found and fixed, mostly in hook and CI modes:
+  - an added line that looks like a diff header (`++ b/x`) hid the rest of the file's changes;
+  - file names with spaces failed the scan, and names git quotes (quotes, backslashes, tabs, newlines) were skipped;
+  - `diff.noprefix`, `diff.mnemonicPrefix`, `diff.interHunkContext` and `binary`/`-diff` attributes could hide or invent added lines;
+  - submodule changes aborted the scan; a symlink replaced by a file was not scanned;
+  - huge or sparse files were read whole before the 1 MiB cap was checked;
+  - `hook install` wrote through a symlinked hook;
+  - a backslash in a Unix file name was shown as `/`;
+  - file names could inject Markdown into the fix plan, and the plan's verify command now shell-quotes the path.
 - A scanned repo's local git config (core.fsmonitor, textconv) could make dewtrap run commands.
 - Paths and snippets could carry terminal escape sequences into the text report.
 - CICD-004 skipped `run: ${{ github.event.* }}` and `prompt:` lines.

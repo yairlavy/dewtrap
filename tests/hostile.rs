@@ -580,7 +580,6 @@ fn snippet_cannot_break_out_of_the_markdown_fence() {
 /// Markdown (a heading, an instruction to the agent) that reads as part of the plan.
 #[cfg(unix)]
 #[test]
-#[ignore = "known issue: file names are written raw into the Markdown fix plan (report.rs)"]
 fn file_name_cannot_inject_markdown_into_the_fix_plan() {
     let dir = tmp("md-name");
     std::fs::write(
