@@ -31,7 +31,7 @@ jobs:
         with:
           tool: cargo-llvm-cov
       # Keep the gate just below today's coverage; raise it when coverage grows.
-      - run: cargo llvm-cov --locked --summary-only --fail-under-lines 60
+      - run: cargo llvm-cov --locked --summary-only --fail-under-lines 95
 
   mutants:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
