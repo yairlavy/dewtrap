@@ -26,6 +26,22 @@ dewtrap catches bugs before they land: a deterministic, offline scanner for code
 
 ## Install
 
+Prebuilt binaries for Linux, macOS and Windows (x86_64 and ARM64) are on the [releases page](https://github.com/yairlavy/dewtrap/releases), each with a SHA-256 checksum and a signed build-provenance attestation. The install scripts pick the right one, verify the checksum, and install to your user directory without root:
+
+```sh
+# Linux and macOS
+curl -fsSL https://raw.githubusercontent.com/yairlavy/dewtrap/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/yairlavy/dewtrap/main/install.ps1 | iex
+```
+
+Prefer to read a script before running it? Download it, look, then run `sh install.sh`. To check provenance: `gh attestation verify dewtrap-*.tar.gz --repo yairlavy/dewtrap`.
+
+From source (needs Rust 1.85+):
+
 ```sh
 cargo install --git https://github.com/yairlavy/dewtrap dewtrap
 ```
