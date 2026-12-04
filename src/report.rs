@@ -53,8 +53,13 @@ pub fn summary(findings: &[Finding]) -> String {
 }
 
 pub fn json(findings: &[Finding]) -> String {
-    let v =
-        json!({ "tool": "dewtrap", "version": env!("CARGO_PKG_VERSION"), "findings": findings });
+    // Bump schema_version on any breaking change to this shape; adding fields is not breaking.
+    let v = json!({
+        "schema_version": 1,
+        "tool": "dewtrap",
+        "version": env!("CARGO_PKG_VERSION"),
+        "findings": findings
+    });
     serde_json::to_string_pretty(&v).expect("findings serialize")
 }
 
@@ -64,16 +69,40 @@ pub fn sarif(findings: &[Finding]) -> String {
         Severity::P2 => "warning",
         Severity::P3 => "note",
     };
+    // GitHub code scanning reads these properties to rank and filter alerts.
+    let problem_severity = |s: Severity| match s {
+        Severity::P0 | Severity::P1 => "error",
+        Severity::P2 => "warning",
+        Severity::P3 => "recommendation",
+    };
+    let precision = |s: Severity| match s {
+        Severity::P0 => "very-high",
+        Severity::P1 => "high",
+        Severity::P2 => "medium",
+        Severity::P3 => "low",
+    };
     let rules: Vec<_> = RULES
         .iter()
         .map(|r| {
+            let family = r.id.split('-').next().unwrap_or_default();
+            let tag = if matches!(family, "LOG" | "ERR" | "SLOP") {
+                "quality"
+            } else {
+                "security"
+            };
             json!({
                 "id": r.id,
                 "shortDescription": { "text": r.message },
                 "fullDescription": { "text": r.why },
                 "help": { "text": r.fix },
+                "helpUri": "https://github.com/yairlavy/dewtrap#rules",
                 "defaultConfiguration": { "level": level(r.severity) },
-                "properties": { "severity": format!("{:?}", r.severity) }
+                "properties": {
+                    "severity": format!("{:?}", r.severity),
+                    "tags": [tag],
+                    "precision": precision(r.severity),
+                    "problem.severity": problem_severity(r.severity)
+                }
             })
         })
         .collect();

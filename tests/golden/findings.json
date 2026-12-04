@@ -1,0 +1,62 @@
+{
+  "findings": [
+    {
+      "column": 12,
+      "file": "app/views.py",
+      "fingerprint": "0f559b95dbbd3326",
+      "fix": "Revoke the key, move it to a secret store or environment variable, and purge it from history.",
+      "line": 2,
+      "message": "AWS access key ID in source",
+      "rule_id": "SEC-001",
+      "severity": "P0",
+      "snippet": "aws_key = \"A… (redacted)"
+    },
+    {
+      "column": 9,
+      "file": "app/views.py",
+      "fingerprint": "bbd49906c2c9e0de",
+      "fix": "Parse instead of evaluating: json.loads or ast.literal_eval.",
+      "line": 3,
+      "message": "eval/exec on a non-literal",
+      "rule_id": "INJ-005",
+      "severity": "P1",
+      "snippet": "result = eval(user_input)  # ``` fence breaker"
+    },
+    {
+      "column": 1,
+      "file": "app/views.py",
+      "fingerprint": "08a8e86e0a2f50e4",
+      "fix": "Pass values as arguments: logger.info(\"user %s logged in\", user).",
+      "line": 4,
+      "message": "f-string inside a logging call",
+      "rule_id": "LOG-001",
+      "severity": "P3",
+      "snippet": "logger.info(f\"user {user} logged in\")"
+    },
+    {
+      "column": 3,
+      "file": "app/views.py",
+      "fingerprint": "55eb4f8f74e95900",
+      "fix": "Finish it, or link an issue: TODO(#123).",
+      "line": 5,
+      "message": "TODO without a ticket",
+      "rule_id": "SLOP-001",
+      "severity": "P3",
+      "snippet": "# TODO handle errors"
+    },
+    {
+      "column": 3,
+      "file": "web/app.js",
+      "fingerprint": "cbab124c7cff1b04",
+      "fix": "Use textContent, or sanitize with DOMPurify first.",
+      "line": 1,
+      "message": "HTML sink without sanitizing",
+      "rule_id": "INJ-009",
+      "severity": "P2",
+      "snippet": "el.innerHTML = userInput;"
+    }
+  ],
+  "schema_version": 1,
+  "tool": "dewtrap",
+  "version": "<version>"
+}

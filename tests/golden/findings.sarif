@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/views.py"
+                },
+                "region": {
+                  "startColumn": 12,
+                  "startLine": 2
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AWS access key ID in source Fix: Revoke the key, move it to a secret store or environment variable, and purge it from history."
+          },
+          "partialFingerprints": {
+            "dewtrap/v1": "0f559b95dbbd3326"
+          },
+          "ruleId": "SEC-001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/views.py"
+                },
+                "region": {
+                  "startColumn": 9,
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "eval/exec on a non-literal Fix: Parse instead of evaluating: json.loads or ast.literal_eval."
+          },
+          "partialFingerprints": {
+            "dewtrap/v1": "bbd49906c2c9e0de"
+          },
+          "ruleId": "INJ-005"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/views.py"
+                },
+                "region": {
+                  "startColumn": 1,
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "f-string inside a logging call Fix: Pass values as arguments: logger.info(\"user %s logged in\", user)."
+          },
+          "partialFingerprints": {
+            "dewtrap/v1": "08a8e86e0a2f50e4"
+          },
+          "ruleId": "LOG-001"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/views.py"
+                },
+                "region": {
+                  "startColumn": 3,
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "TODO without a ticket Fix: Finish it, or link an issue: TODO(#123)."
+          },
+          "partialFingerprints": {
+            "dewtrap/v1": "55eb4f8f74e95900"
+          },
+          "ruleId": "SLOP-001"
+        },
+        {
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "web/app.js"
+                },
+                "region": {
+                  "startColumn": 3,
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "HTML sink without sanitizing Fix: Use textContent, or sanitize with DOMPurify first."
+          },
+          "partialFingerprints": {
+            "dewtrap/v1": "cbab124c7cff1b04"
+          },
+          "ruleId": "INJ-009"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/yairlavy/dewtrap",
+          "name": "dewtrap",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "Keys in git history stay valid until rotated and are harvested by bots within minutes of a push."
+              },
+              "help": {
+                "text": "Revoke the key, move it to a secret store or environment variable, and purge it from history."
+              },
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
+              "id": "SEC-001",
+              "properties": {
+                "precision": "very-high",
+                "problem.severity": "error",
+                "severity": "P0",
+                "tags": [
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "AWS access key ID in source"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "Evaluating data runs it as code with the program's full rights."
+              },
+              "help": {
+                "text": "Parse instead of evaluating: json.loads or ast.literal_eval."
+              },
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
+              "id": "INJ-005",
+              "properties": {
+                "precision": "high",
+                "problem.severity": "error",
+                "severity": "P1",
+                "tags": [
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "eval/exec on a non-literal"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "Writing data as HTML runs any script it contains (XSS)."
+              },
+              "help": {
+                "text": "Use textContent, or sanitize with DOMPurify first."
+              },
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
+              "id": "INJ-009",
+              "properties": {
+                "precision": "medium",
+                "problem.severity": "warning",
+                "severity": "P2",
+                "tags": [
+                  "security"
+                ]
+              },
+              "shortDescription": {
+                "text": "HTML sink without sanitizing"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "fullDescription": {
+                "text": "The string is built even when the level is off, and the message loses its fixed template, so log tools cannot group it."
+              },
+              "help": {
+                "text": "Pass values as arguments: logger.info(\"user %s logged in\", user)."
+              },
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
+              "id": "LOG-001",
+              "properties": {
+                "precision": "low",
+                "problem.severity": "recommendation",
+                "severity": "P3",
+                "tags": [
+                  "quality"
+                ]
+              },
+              "shortDescription": {
+                "text": "f-string inside a logging call"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "fullDescription": {
+                "text": "Untracked TODOs are where generated code leaves unfinished logic."
+              },
+              "help": {
+                "text": "Finish it, or link an issue: TODO(#123)."
+              },
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
+              "id": "SLOP-001",
+              "properties": {
+                "precision": "low",
+                "problem.severity": "recommendation",
+                "severity": "P3",
+                "tags": [
+                  "quality"
+                ]
+              },
+              "shortDescription": {
+                "text": "TODO without a ticket"
+              }
+            }
+          ],
+          "version": "<version>"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}
