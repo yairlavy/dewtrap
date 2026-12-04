@@ -19,6 +19,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- JSON output has `schema_version: 1`. SARIF rules carry `helpUri`, `tags` (security or quality), `problem.severity` and GitHub `security-severity`, so code scanning shows Critical/High/Medium/Low.
 - Rule sets are split into chunks of 24 patterns so the regex engine stays on its fast path as rules grow (19 new rules would otherwise have made LangChain 6x slower).
 - Each file runs only the rules for its kind, with sets built on first use (LangChain: 0.50s to 0.31s).
 
