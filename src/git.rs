@@ -108,8 +108,10 @@ pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
                 let (start, count) = plus.split_once(',').unwrap_or((plus, "1"));
                 if let (Ok(start), Ok(count)) = (start.parse::<usize>(), count.parse::<usize>())
                     && count > 0
+                    // Hostile or corrupt hunk numbers must not overflow (found by fuzzing).
+                    && let Some(end) = start.checked_add(count - 1)
                 {
-                    ranges.push((start, start + count - 1));
+                    ranges.push((start, end));
                 }
             }
         }
@@ -173,5 +175,24 @@ mod tests {
                 ("q\"\n\u{e9}.py".to_string(), vec![(1, 1)]),
             ]
         );
+    }
+
+    #[test]
+    fn added_lines_that_look_like_headers_are_content() {
+        // The added line "++ x.py" shows as "+++ x.py"; it must not start a new file and hide the next hunk.
+        let diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,0 +1,2 @@\n+++ x.py\n+++ b/y.py\n@@ -5,0 +7 @@\n+eval(x)\n";
+        assert_eq!(
+            parse_diff(diff),
+            vec![("a.py".to_string(), vec![(1, 2), (7, 7)])]
+        );
+    }
+
+    #[test]
+    fn huge_hunk_numbers_do_not_overflow() {
+        let diff = format!(
+            "diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -1 +{},2 @@\n",
+            usize::MAX
+        );
+        assert!(parse_diff(&diff).is_empty()); // no valid range, so the file has no entry
     }
 }
