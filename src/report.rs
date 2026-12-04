@@ -75,11 +75,12 @@ pub fn sarif(findings: &[Finding]) -> String {
         Severity::P2 => "warning",
         Severity::P3 => "recommendation",
     };
-    let precision = |s: Severity| match s {
-        Severity::P0 => "very-high",
-        Severity::P1 => "high",
-        Severity::P2 => "medium",
-        Severity::P3 => "low",
+    // GitHub maps security-severity to Critical (>= 9), High (>= 7), Medium (>= 4) and Low.
+    let security_severity = |s: Severity| match s {
+        Severity::P0 => "9.5",
+        Severity::P1 => "8.0",
+        Severity::P2 => "5.5",
+        Severity::P3 => "2.0",
     };
     let rules: Vec<_> = RULES
         .iter()
@@ -90,7 +91,7 @@ pub fn sarif(findings: &[Finding]) -> String {
             } else {
                 "security"
             };
-            json!({
+            let mut rule = json!({
                 "id": r.id,
                 "shortDescription": { "text": r.message },
                 "fullDescription": { "text": r.why },
@@ -100,10 +101,15 @@ pub fn sarif(findings: &[Finding]) -> String {
                 "properties": {
                     "severity": format!("{:?}", r.severity),
                     "tags": [tag],
-                    "precision": precision(r.severity),
+                    // shortcut: one precision for every rule, until per-rule precision is measured on a corpus.
+                    "precision": "medium",
                     "problem.severity": problem_severity(r.severity)
                 }
-            })
+            });
+            if tag == "security" {
+                rule["properties"]["security-severity"] = json!(security_severity(r.severity));
+            }
+            rule
         })
         .collect();
     let results: Vec<_> = findings

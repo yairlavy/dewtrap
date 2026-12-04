@@ -137,8 +137,9 @@
               "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "SEC-001",
               "properties": {
-                "precision": "very-high",
+                "precision": "medium",
                 "problem.severity": "error",
+                "security-severity": "9.5",
                 "severity": "P0",
                 "tags": [
                   "security"
@@ -161,8 +162,9 @@
               "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "INJ-005",
               "properties": {
-                "precision": "high",
+                "precision": "medium",
                 "problem.severity": "error",
+                "security-severity": "8.0",
                 "severity": "P1",
                 "tags": [
                   "security"
@@ -187,6 +189,7 @@
               "properties": {
                 "precision": "medium",
                 "problem.severity": "warning",
+                "security-severity": "5.5",
                 "severity": "P2",
                 "tags": [
                   "security"
@@ -209,7 +212,7 @@
               "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "LOG-001",
               "properties": {
-                "precision": "low",
+                "precision": "medium",
                 "problem.severity": "recommendation",
                 "severity": "P3",
                 "tags": [
@@ -233,7 +236,7 @@
               "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "SLOP-001",
               "properties": {
-                "precision": "low",
+                "precision": "medium",
                 "problem.severity": "recommendation",
                 "severity": "P3",
                 "tags": [
