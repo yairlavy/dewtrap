@@ -14,7 +14,7 @@
   <a href="#coding-agents"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Gemini CLI supported" src="https://img.shields.io/badge/Gemini%20CLI-supported-8A2BE2"></a>
-  <a href="#rules"><img alt="100 rules" src="https://img.shields.io/badge/rules-100-informational"></a>
+  <a href="#rules"><img alt="119 rules" src="https://img.shields.io/badge/rules-119-informational"></a>
 </p>
 
 Fast, fully local code scanner for AI-era codebases. Catches prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code. One Rust binary, no network. Outputs SARIF and a fix plan an AI agent can turn into a PR.
@@ -145,6 +145,7 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `INJ-026` | P2 | Template autoescaping turned off or bypassed |
 | `INJ-027` | P1 | SQL string built into a variable |
 | `INJ-028` | P2 | User string used as a format template |
+| `INJ-029` | P3 | Standard-library XML parser on possibly untrusted input |
 | `WEB-001` | P2 | TLS certificate check disabled |
 | `WEB-002` | P3 | Debug mode enabled |
 | `WEB-003` | P1 | Password hashed with a fast hash |
@@ -158,6 +159,13 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `WEB-011` | P2 | postMessage to any origin |
 | `WEB-012` | P3 | Cleartext protocol client (http, ws, FTP, Telnet) |
 | `WEB-013` | P1 | Python TLS certificate or hostname check disabled |
+| `WEB-014` | P2 | ALLOWED_HOSTS accepts any host |
+| `WEB-015` | P2 | Framework secret key left at a default value |
+| `WEB-016` | P2 | Obsolete TLS or SSL version allowed |
+| `WEB-017` | P3 | Third-party script without Subresource Integrity |
+| `WEB-018` | P3 | Clickjacking protection turned off |
+| `WEB-019` | P3 | HTTPS hardening turned off |
+| `WEB-020` | P2 | Uploaded file saved under the client's file name |
 | `FS-001` | P2 | Predictable temporary file name |
 | `FS-002` | P2 | File made world-writable (Python/JS) |
 | `FS-003` | P2 | chmod world-writable in shell scripts and Dockerfiles |
@@ -198,8 +206,11 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `LLM-003` | P1 | LLM output rendered as HTML |
 | `LLM-004` | P2 | Variable data interpolated into the system prompt |
 | `LLM-005` | P3 | Model pinned to a moving alias |
+| `LLM-006` | P3 | Model output parsed as JSON without a schema |
+| `LLM-007` | P2 | Model loaded with trust_remote_code=True |
 | `AGT-001` | P1 | Agent given a shell or code-execution tool |
 | `AGT-002` | P1 | Agent runs with permission checks turned off |
+| `AGT-003` | P2 | Agent or tool flag that allows dangerous actions |
 | `PRM-001` | P0 | Hidden bidirectional or tag Unicode character |
 | `PRM-002` | P2 | Zero-width character |
 | `CICD-001` | P2 | Action not pinned to a commit SHA |
@@ -211,6 +222,14 @@ The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/
 | `SLOP-003` | P2 | Debugger statement left in code |
 | `SLOP-004` | P3 | Bare except |
 | `SLOP-005` | P3 | Empty catch block |
+| `LOG-001` | P3 | f-string inside a logging call |
+| `LOG-002` | P3 | Exception logged without its traceback |
+| `LOG-003` | P3 | Secret value written to a log |
+| `LOG-004` | P3 | Request data written straight to a log (log injection) |
+| `ERR-001` | P3 | Exception text returned to the client |
+| `ERR-002` | P3 | String thrown instead of an Error |
+| `ERR-003` | P3 | Promise error swallowed |
+| `ERR-004` | P3 | Stack trace sent in the HTTP response |
 
 Every rule carries its own flagged and fine examples, and `cargo test` fails if a rule misses one or flags the other.
 
