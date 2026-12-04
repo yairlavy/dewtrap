@@ -1,5 +1,20 @@
 # dewtrap
 
+<p align="center">
+  <a href="https://github.com/yairlavy/dewtrap/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yairlavy/dewtrap/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
+  <img alt="Rust 1.85+" src="https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust">
+  <a href="https://scorecard.dev/viewer/?uri=github.com/yairlavy/dewtrap"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/yairlavy/dewtrap/badge"></a>
+  <a href="https://deepwiki.com/yairlavy/dewtrap"><img alt="Ask DeepWiki" src="https://deepwiki.com/badge.svg"></a>
+</p>
+<p align="center">
+  <img alt="Linux supported" src="https://img.shields.io/badge/Linux-supported-2ea44f?logo=linux&logoColor=white">
+  <img alt="macOS supported" src="https://img.shields.io/badge/macOS-supported-2ea44f?logo=apple&logoColor=white">
+  <img alt="Windows supported" src="https://img.shields.io/badge/Windows-supported-2ea44f?logo=windows&logoColor=white">
+  <a href="docs/claude-code-integration.md"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
+  <a href="#rules"><img alt="100 rules" src="https://img.shields.io/badge/rules-100-informational"></a>
+</p>
+
 Fast, fully local code scanner for AI-era codebases. Catches prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code. One Rust binary, no network. Outputs SARIF and a fix plan an AI agent can turn into a PR.
 
 dewtrap catches bugs before they land: a deterministic, offline scanner for code that calls LLMs, runs agents and builds prompts.
