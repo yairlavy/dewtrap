@@ -14,8 +14,9 @@ pub enum Target {
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     // The scanned repo is untrusted: its local config must not make git run commands for us.
+    // quotePath=true keeps headers ASCII: non-ASCII names arrive octal-escaped and parse_diff unquotes them.
     let out = Command::new("git")
-        .args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"])
+        .args(["-c", "core.quotePath=true", "-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(root)
         .output()
@@ -44,7 +45,16 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
-        "--diff-filter=ACMR",
+        // Config and .gitattributes must not change what parse_diff sees: a `binary` or `-diff`
+        // attribute hides a file's lines, diff.noprefix/mnemonicPrefix rename the `b/` prefix,
+        // diff.interHunkContext pulls unchanged lines into hunks, and a gitlink has no blob.
+        "--text",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--inter-hunk-context=0",
+        "--ignore-submodules=all",
+        // T: a symlink replaced by a regular file is new content too.
+        "--diff-filter=ACMRT",
     ];
     match target {
         Target::Staged => args.push("--cached"),
@@ -72,31 +82,69 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
 
 /// Parses `git diff -U0` into (path, added line ranges). Files with only deletions get no entry.
 ///
-/// shortcut: paths git quotes (tabs, newlines, non-UTF-8) are skipped, handle `"..."` unquoting if users hit it.
+/// shortcut: paths that are not valid UTF-8 are skipped, carry raw bytes through `Source` if users hit it.
 pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
     let mut files: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
+    // Only a `+++` between `diff --git` and the first hunk is a header: an added line `++ b/x`
+    // also prints as `+++ b/x` and must not start a new file.
+    let mut header = false;
     for line in diff.lines() {
-        if let Some(path) = line.strip_prefix("+++ b/") {
-            files.push((path.to_string(), Vec::new()));
-        } else if line.starts_with("+++ ") {
-            files.push((String::new(), Vec::new())); // /dev/null or quoted path: hunks are dropped below
-        } else if let Some(hunk) = line.strip_prefix("@@ ")
-            && let Some(plus) = hunk
+        if line.starts_with("diff --git ") {
+            header = true;
+        } else if header && let Some(name) = line.strip_prefix("+++ ") {
+            // git appends a tab to names that contain a space.
+            let name = unquote(name.strip_suffix('\t').unwrap_or(name));
+            let path = name.as_deref().and_then(|n| n.strip_prefix("b/"));
+            // /dev/null or a non-UTF-8 name: an empty path, its hunks are dropped below.
+            files.push((path.unwrap_or_default().to_string(), Vec::new()));
+        } else if let Some(hunk) = line.strip_prefix("@@ ") {
+            header = false;
+            if let Some(plus) = hunk
                 .split_whitespace()
                 .nth(1)
                 .and_then(|p| p.strip_prefix('+'))
-            && let Some((_, ranges)) = files.last_mut()
-        {
-            let (start, count) = plus.split_once(',').unwrap_or((plus, "1"));
-            if let (Ok(start), Ok(count)) = (start.parse::<usize>(), count.parse::<usize>())
-                && count > 0
+                && let Some((_, ranges)) = files.last_mut()
             {
-                ranges.push((start, start + count - 1));
+                let (start, count) = plus.split_once(',').unwrap_or((plus, "1"));
+                if let (Ok(start), Ok(count)) = (start.parse::<usize>(), count.parse::<usize>())
+                    && count > 0
+                {
+                    ranges.push((start, start + count - 1));
+                }
             }
         }
     }
     files.retain(|(p, r)| !p.is_empty() && !r.is_empty());
     files
+}
+
+/// Undoes git's C-style quoting of a path (`"b/a\"b.py"`, `"b/\303\251.py"`). `None` if the
+/// result is not UTF-8. Unquoted input comes back as is.
+fn unquote(s: &str) -> Option<String> {
+    let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return Some(s.to_string());
+    };
+    let mut out = Vec::new();
+    let mut bytes = inner.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'\\' {
+            out.push(b);
+            continue;
+        }
+        let octal = |c: Option<u8>| c.filter(|c| (b'0'..=b'7').contains(c)).map(|c| c - b'0');
+        out.push(match bytes.next()? {
+            b'a' => 7,
+            b'b' => 8,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 11,
+            b'f' => 12,
+            b'r' => b'\r',
+            d @ b'0'..=b'3' => (d - b'0') * 64 + octal(bytes.next())? * 8 + octal(bytes.next())?,
+            c => c, // \" and \\
+        });
+    }
+    String::from_utf8(out).ok()
 }
 
 #[cfg(test)]
@@ -110,6 +158,20 @@ mod tests {
         assert_eq!(
             parse_diff(diff),
             vec![("a.py".to_string(), vec![(2, 4), (12, 12)])]
+        );
+    }
+
+    #[test]
+    fn hostile_headers_and_quoted_names() {
+        let diff = "diff --git a/a b.py b/a b.py\n--- /dev/null\n+++ b/a b.py\t\n@@ -0,0 +1,2 @@\n+x\n+++ b/other.py\n@@ -0,0 +5 @@\n+y\n\
+                    diff --git \"a/q\\\"\\n\\303\\251.py\" \"b/q\\\"\\n\\303\\251.py\"\n+++ \"b/q\\\"\\n\\303\\251.py\"\n@@ -0,0 +1 @@\n+z\n\
+                    diff --git a/x b/x\n+++ \"b/bad\\377.py\"\n@@ -0,0 +1 @@\n+w\n";
+        assert_eq!(
+            parse_diff(diff),
+            vec![
+                ("a b.py".to_string(), vec![(1, 2), (5, 5)]),
+                ("q\"\n\u{e9}.py".to_string(), vec![(1, 1)]),
+            ]
         );
     }
 }
