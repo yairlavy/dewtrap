@@ -6,6 +6,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Added
 
+- Property tests (diff parsing, determinism, fingerprint stability, metamorphic), cargo-fuzz targets with a nightly fuzz workflow, a coverage gate and weekly mutation testing.
 - Core scanner: one Rust binary, parallel scan, staged (`--staged`) and diff (`--diff REF`) modes that report only added lines.
 - 119 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD, SLOP, LOG and ERR, each with bad and good examples checked by tests.
 - Output as text, JSON, SARIF 2.1.0 (with stable fingerprints) and a Markdown fix plan for AI agents.
@@ -28,6 +29,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- Corrupt hunk numbers (`@@ -1 +<huge>,<huge> @@`) could overflow in diff parsing; found by fuzzing.
 - Hostile-repo suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`) found and fixed, mostly in hook and CI modes:
   - an added line that looks like a diff header (`++ b/x`) hid the rest of the file's changes;
   - file names with spaces failed the scan, and names git quotes (quotes, backslashes, tabs, newlines) were skipped;
