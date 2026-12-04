@@ -160,17 +160,44 @@ pub fn markdown(findings: &[Finding]) -> String {
         }
         let _ = writeln!(s, "## {sev:?}\n");
         for f in group {
-            let fence = "`".repeat(longest_backtick_run(&f.snippet).max(2) + 1);
-            let _ = writeln!(
-                s,
-                "- [ ] **{}** `{}:{}` {}",
-                f.rule_id, f.file, f.line, f.message
-            );
-            let _ = writeln!(s, "  {fence}\n  {}\n  {fence}", f.snippet);
-            let _ = writeln!(s, "  Fix: {}\n  Verify: `dewtrap scan {}`\n", f.fix, f.file);
+            // File names and snippets come from the scanned repo: escape control characters, keep
+            // them inside code spans and fences they cannot close, and shell-quote the verify command.
+            let snippet = printable(&f.snippet);
+            let fence = "`".repeat(longest_backtick_run(&snippet).max(2) + 1);
+            let location = code_span(&format!("{}:{}", printable(&f.file), f.line));
+            let _ = writeln!(s, "- [ ] **{}** {location} {}", f.rule_id, f.message);
+            let _ = writeln!(s, "  {fence}\n  {snippet}\n  {fence}");
+            let verify = code_span(&format!(
+                "dewtrap scan {}",
+                shell_quote(&printable(&f.file))
+            ));
+            let _ = writeln!(s, "  Fix: {}\n  Verify: {verify}\n", f.fix);
         }
     }
     s
+}
+
+/// A Markdown code span that `s` cannot close: one backtick more than its longest run.
+fn code_span(s: &str) -> String {
+    let ticks = "`".repeat(longest_backtick_run(s) + 1);
+    // CommonMark strips one space on each side, which lets a span start or end with a backtick.
+    let pad = if s.starts_with('`') || s.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{ticks}{pad}{s}{pad}{ticks}")
+}
+
+/// POSIX single-quoting, so a suggested command cannot be split or chained by a file name.
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn longest_backtick_run(s: &str) -> usize {
