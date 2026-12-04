@@ -93,7 +93,13 @@ result = eval(expr)  # dewtrap:ignore INJ-005 input is a constant table
 
 ## Claude Code
 
-`.claude/` ships skills and subagents you can copy into any repo: `/dewtrap-scan`, `/dewtrap-fix`, `/dewtrap-setup`, `/secure-code-review`, plus `dewtrap-reviewer` (read-only), `dewtrap-fixer` and `rule-author`. See [docs/claude-code-integration.md](docs/claude-code-integration.md), including hooks that rescan every file Claude edits.
+Install it as a plugin (Claude Code 2.1.275 or later):
+
+```text
+/plugin install dewtrap --marketplace yairlavy/dewtrap
+```
+
+The plugin bundles the skills and subagents in `.claude/`, which you can also copy into any repo: `/dewtrap-scan`, `/dewtrap-fix`, `/dewtrap-setup`, `/secure-code-review`, plus `dewtrap-reviewer` (read-only), `dewtrap-fixer` and `rule-author`. See [docs/claude-code-integration.md](docs/claude-code-integration.md), including hooks that rescan every file Claude edits.
 
 ## Rules
 

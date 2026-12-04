@@ -2,7 +2,7 @@
 name: dewtrap-setup
 description: Install dewtrap in this repository - install the binary, add git pre-commit and pre-push hooks, add a GitHub Actions workflow that uploads SARIF, and create a baseline for existing findings. Use when the user asks to set up, install or adopt dewtrap.
 disable-model-invocation: true
-allowed-tools: Bash(dewtrap *) Bash(cargo install *) Bash(command -v *) Bash(git rev-parse *) Bash(git config --get *) Bash(ls *) Read Glob
+allowed-tools: Bash(dewtrap *) Bash(curl -fsSL -o /tmp/dewtrap-install.sh *) Bash(sh /tmp/dewtrap-install.sh) Bash(cargo install *) Bash(command -v *) Bash(git rev-parse *) Bash(git config --get *) Bash(ls *) Read Glob
 ---
 
 # Set up dewtrap in this repository
@@ -11,12 +11,15 @@ Do the steps in order. Stop and report if a step fails.
 
 ## 1. Install the binary
 
+If `command -v dewtrap` finds it, skip to step 2. Otherwise download the install script, show the user what it does in one line (downloads the release binary for this platform over HTTPS, checks its SHA-256, installs to `~/.local/bin`), then run it:
+
 ```bash
-command -v dewtrap || cargo install --git https://github.com/yairlavy/dewtrap dewtrap --locked
+curl -fsSL -o /tmp/dewtrap-install.sh https://raw.githubusercontent.com/yairlavy/dewtrap/main/install.sh
+sh /tmp/dewtrap-install.sh
 dewtrap rules | head -5
 ```
 
-If `cargo` is missing, tell the user to install Rust from https://rustup.rs and stop. If `dewtrap` is installed but not found, `~/.cargo/bin` is not on `PATH`; tell the user.
+If there is no release for this platform yet, or the download fails, fall back to building from source: `cargo install --git https://github.com/yairlavy/dewtrap dewtrap --locked`. If `cargo` is also missing, tell the user to install Rust from https://rustup.rs and stop. If `dewtrap` is installed but not found, the install directory (`~/.local/bin` or `~/.cargo/bin`) is not on `PATH`; tell the user.
 
 ## 2. Install the git hooks
 

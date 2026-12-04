@@ -1,0 +1,33 @@
+{
+  "name": "dewtrap",
+  "owner": {
+    "name": "Yair Lavy",
+    "url": "https://github.com/yairlavy"
+  },
+  "description": "dewtrap for Claude Code: scan changes for security and AI-code problems, fix findings, set up hooks and CI, and review code with a security checklist.",
+  "plugins": [
+    {
+      "name": "dewtrap",
+      "displayName": "dewtrap",
+      "source": "./",
+      "description": "Scan the current change with dewtrap, fix findings one at a time, set up hooks and CI, and run a security review checklist. Includes a read-only reviewer agent, a fixer agent and a rule-author agent.",
+      "version": "0.1.0",
+      "author": { "name": "Yair Lavy", "url": "https://github.com/yairlavy" },
+      "homepage": "https://github.com/yairlavy/dewtrap",
+      "repository": "https://github.com/yairlavy/dewtrap",
+      "license": "MIT OR Apache-2.0",
+      "keywords": ["security", "sast", "code-review", "llm-security", "prompt-injection", "secrets", "pre-commit"],
+      "skills": [
+        "./.claude/skills/dewtrap-scan",
+        "./.claude/skills/dewtrap-fix",
+        "./.claude/skills/dewtrap-setup",
+        "./.claude/skills/secure-code-review"
+      ],
+      "agents": [
+        "./.claude/agents/dewtrap-reviewer.md",
+        "./.claude/agents/dewtrap-fixer.md",
+        "./.claude/agents/rule-author.md"
+      ]
+    }
+  ]
+}
