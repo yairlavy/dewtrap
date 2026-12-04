@@ -78,6 +78,41 @@ repos:
       - id: dewtrap
 ```
 
+### GitHub Action
+
+Scan the lines each pull request adds, post the report to the job summary, and show findings in code scanning:
+
+```yaml
+name: dewtrap
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  dewtrap:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # only for the SARIF upload; drop it with sarif: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: yairlavy/dewtrap@<commit-sha> # pin to a full commit SHA
+        with:
+          fail-on: P1
+```
+
+| Input | Default | |
+|---|---|---|
+| `version` | `latest` | Release to install, or a tag like `v0.1.0` |
+| `fail-on` | `P1` | Fail the job on a finding at or above this severity, after the reports are written |
+| `base` | the PR base SHA | Scan only lines added since this ref; `''` scans the whole directory |
+| `sarif` | `true` | Upload SARIF to code scanning (needs `security-events: write`; use `false` on forks or private repos without GitHub Advanced Security) |
+| `summary` | `true` | Write the Markdown report to the job summary |
+| `working-directory` | `.` | Where to scan from |
+
+Outputs: `exit-code` (`0` or `1`), `markdown-file`, `sarif-file`. Runs on Linux, macOS and Windows runners. Until the first release is published the action builds dewtrap from source with `cargo`, which takes a few minutes and needs Rust on the runner (GitHub-hosted runners have it).
+
 ### Existing repos: baseline
 
 ```sh
