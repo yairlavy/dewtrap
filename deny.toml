@@ -1,0 +1,34 @@
+# cargo-deny policy: enforces the dependency rules in CONTRIBUTING.md.
+# Run locally with `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Fail on any RustSec advisory (vulnerable, unmaintained, yanked) unless listed here with a reason.
+ignore = []
+
+[licenses]
+# Compatible with MIT OR Apache-2.0. No GPL, LGPL, AGPL or SSPL.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unlicense",
+    "Zlib",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+# The allow list mirrors CONTRIBUTING.md, so licenses no current dependency uses are expected.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
