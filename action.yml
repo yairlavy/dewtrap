@@ -1,0 +1,116 @@
+# Runs dewtrap in a workflow: scans the lines a pull request adds (or the whole repo), writes the
+# Markdown report to the job summary, uploads SARIF to code scanning, and fails on findings at or
+# above fail-on only after the reports are written. Needs `contents: read`, plus
+# `security-events: write` when sarif is true.
+name: dewtrap
+description: Fast, fully local security and code-quality scan of a pull request or repository.
+author: yairlavy
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  version:
+    description: dewtrap release to install, `latest` or a tag such as `v0.1.0`. Without a matching release it is built from source with cargo.
+    default: latest
+  fail-on:
+    description: Fail when a finding is at or above this severity (P0, P1, P2 or P3).
+    default: P1
+  base:
+    description: Scan only lines added since this ref or SHA. Defaults to the pull request base; empty scans the whole working directory.
+    default: ${{ github.event.pull_request.base.sha }}
+  sarif:
+    description: Write SARIF and upload it to GitHub code scanning (needs the security-events write permission).
+    default: "true"
+  summary:
+    description: Write the Markdown report to the job summary.
+    default: "true"
+  working-directory:
+    description: Directory to scan from.
+    default: "."
+
+outputs:
+  exit-code:
+    description: dewtrap's exit code, 0 clean or 1 findings at or above fail-on.
+    value: ${{ steps.scan.outputs.exit-code }}
+  markdown-file:
+    description: Path of the Markdown report.
+    value: ${{ steps.scan.outputs.markdown-file }}
+  sarif-file:
+    description: Path of the SARIF report, when sarif is true.
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install dewtrap
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        DEWTRAP_VERSION: ${{ inputs.version }}
+      run: |
+        set -eo pipefail
+        root="$RUNNER_TEMP/dewtrap"
+        export DEWTRAP_INSTALL_DIR="$root/bin"
+        if [ "$RUNNER_OS" = Windows ]; then
+          installer=(pwsh -NoProfile -File "$ACTION_PATH/install.ps1")
+        else
+          installer=(sh "$ACTION_PATH/install.sh")
+        fi
+        if ! "${installer[@]}"; then
+          echo "::warning::No dewtrap release binary for $DEWTRAP_VERSION; building it from source with cargo."
+          command -v cargo >/dev/null || { echo "::error::cargo is needed to build dewtrap from source; add a Rust toolchain step."; exit 1; }
+          set --
+          [ "$DEWTRAP_VERSION" = latest ] || set -- --tag "$DEWTRAP_VERSION"
+          cargo install --git https://github.com/yairlavy/dewtrap --locked --root "$root" "$@" dewtrap
+        fi
+        echo "$root/bin" >> "$GITHUB_PATH"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE: ${{ inputs.base }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SARIF: ${{ inputs.sarif }}
+        SUMMARY: ${{ inputs.summary }}
+      run: |
+        set +e -o pipefail # shell: bash runs with -e; exit codes are handled below
+        args=(scan --fail-on "$FAIL_ON")
+        if [ -n "$BASE" ]; then
+          case "$BASE" in -*) echo "::error::base must be a git ref or SHA, got: $BASE"; exit 2 ;; esac
+          # A shallow checkout lacks the fork point: fetch the base and some history, then everything.
+          git merge-base "$BASE" HEAD >/dev/null 2>&1 || git fetch --no-tags --quiet --depth=100 origin "$BASE" "$(git rev-parse HEAD)" || true
+          git merge-base "$BASE" HEAD >/dev/null 2>&1 || git fetch --no-tags --quiet --unshallow origin || true
+          args+=(--diff "$BASE")
+        fi
+        # dewtrap exits 0 clean, 1 on findings at or above fail-on, 2 on a tool error. Stop now on a
+        # tool error; findings fail the job in the last step, after the reports are out.
+        run() { dewtrap "${args[@]}" "$@"; local c=$?; [ "$c" -le 1 ] || exit "$c"; return "$c"; }
+        run; code=$?
+        md="$RUNNER_TEMP/dewtrap.md"
+        run --format md -o "$md"
+        echo "markdown-file=$md" >> "$GITHUB_OUTPUT"
+        if [ "$SUMMARY" = true ]; then cat "$md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ "$SARIF" = true ]; then
+          run --format sarif -o "$RUNNER_TEMP/dewtrap.sarif"
+          echo "sarif-file=$RUNNER_TEMP/dewtrap.sarif" >> "$GITHUB_OUTPUT"
+        fi
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: inputs.sarif == 'true'
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: dewtrap
+
+    - name: Fail on findings
+      if: steps.scan.outputs.exit-code == '1'
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "::error::dewtrap found issues at or above $FAIL_ON; see the job summary or the log above."
+        exit 1

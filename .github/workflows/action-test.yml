@@ -1,0 +1,54 @@
+# Runs the dewtrap action from this checkout against the repo itself. Until a release exists the
+# action builds dewtrap from source with cargo, so this also covers that fallback.
+name: action-test
+
+on:
+  pull_request:
+    paths: [action.yml, install.sh, install.ps1, .github/workflows/action-test.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    name: action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: dewtrap on the pull request diff
+        id: diff
+        uses: ./
+        with:
+          fail-on: P2
+          sarif: "false"
+      - name: check the diff scan
+        shell: bash
+        env:
+          CODE: ${{ steps.diff.outputs.exit-code }}
+          MD: ${{ steps.diff.outputs.markdown-file }}
+        run: |
+          set -euo pipefail
+          test "$CODE" = 0
+          grep -q '^# dewtrap fix plan' "$MD"
+      - name: dewtrap on the whole repo
+        id: full
+        uses: ./
+        with:
+          fail-on: P2
+          sarif: "false"
+          base: ""
+      - name: check the full scan
+        shell: bash
+        env:
+          CODE: ${{ steps.full.outputs.exit-code }}
+          MD: ${{ steps.full.outputs.markdown-file }}
+        run: |
+          set -euo pipefail
+          test "$CODE" = 0
+          grep -q '^# dewtrap fix plan' "$MD"
