@@ -101,9 +101,14 @@ impl Config {
     /// The file is unreadable, a symlink (when discovered), not valid TOML, or holds an unknown
     /// key, rule ID, severity or a bad exclude pattern.
     pub fn load(path: &Path, discovered: bool) -> Result<Self, ConfigError> {
-        let shown = std::env::current_dir()
-            .ok()
-            .and_then(|cwd| path.strip_prefix(cwd).ok())
+        // Show the path relative to the working directory. Try the canonical form too: on Windows
+        // a discovered path is canonical (\\?\C:\...) while current_dir() is not.
+        let cwd = std::env::current_dir().ok();
+        let canonical_cwd = cwd.as_ref().and_then(|c| c.canonicalize().ok());
+        let shown = [cwd, canonical_cwd]
+            .into_iter()
+            .flatten()
+            .find_map(|c| path.strip_prefix(c).ok())
             .unwrap_or(path)
             .display()
             .to_string();
