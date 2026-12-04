@@ -7,7 +7,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 ### Added
 
 - Core scanner: one Rust binary, parallel scan, staged (`--staged`) and diff (`--diff REF`) modes that report only added lines.
-- 100 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD and SLOP, each with bad and good examples checked by tests.
+- 119 rules across SEC, INJ, WEB, CRY, FS, MEM, SH, SYS, LLM, AGT, PRM, CICD, SLOP, LOG and ERR, each with bad and good examples checked by tests.
 - Output as text, JSON, SARIF 2.1.0 (with stable fingerprints) and a Markdown fix plan for AI agents.
 - Baseline file, inline `dewtrap:ignore` suppression, `--fail-on` threshold, exit codes 0/1/2.
 - `dewtrap hook install` for pre-commit and pre-push; `.pre-commit-hooks.yaml`.
@@ -19,6 +19,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Rule sets are split into chunks of 24 patterns so the regex engine stays on its fast path as rules grow (19 new rules would otherwise have made LangChain 6x slower).
 - Each file runs only the rules for its kind, with sets built on first use (LangChain: 0.50s to 0.31s).
 
 ### Fixed

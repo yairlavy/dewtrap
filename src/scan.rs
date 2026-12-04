@@ -31,9 +31,9 @@ pub struct Source {
 }
 
 pub struct Engine {
-    set: OnceLock<RegexSet>,
+    set: OnceLock<Sets>,
     /// One smaller set per file kind, built on first use so a one-file hook run compiles only one.
-    groups: Vec<(Vec<usize>, OnceLock<RegexSet>)>,
+    groups: Vec<(Vec<usize>, OnceLock<Sets>)>,
     patterns: Vec<Regex>,
     unless: Vec<Option<Regex>>,
 }
@@ -72,19 +72,15 @@ impl Engine {
     pub fn scan(&self, src: &Source) -> Vec<Finding> {
         let ids = applicable(&src.path);
         let candidates: Vec<usize> = match self.groups.iter().find(|(g, _)| *g == ids) {
-            Some((g, set)) => set
-                .get_or_init(|| build_set(g))
-                .matches(&src.text)
-                .into_iter()
-                .map(|j| g[j])
-                .collect(),
-            None => self
-                .set
-                .get_or_init(|| build_set(&(0..RULES.len()).collect::<Vec<_>>()))
-                .matches(&src.text)
-                .into_iter()
-                .filter(|i| ids.contains(i))
-                .collect(),
+            Some((g, sets)) => matching(sets.get_or_init(|| build_sets(g)), &src.text),
+            None => matching(
+                self.set
+                    .get_or_init(|| build_sets(&(0..RULES.len()).collect::<Vec<_>>())),
+                &src.text,
+            )
+            .into_iter()
+            .filter(|i| ids.contains(i))
+            .collect(),
         };
         if candidates.is_empty() {
             return Vec::new();
@@ -132,12 +128,30 @@ impl Default for Engine {
 }
 
 /// The set runs over whole files, so `^`/`$` must mean line start/end, as they do per line.
-fn build_set(ids: &[usize]) -> RegexSet {
-    // ~100 patterns overflow the default 2 MiB lazy-DFA cache and fall back to the slow engine.
-    RegexSetBuilder::new(ids.iter().map(|&i| multiline(RULES[i].pattern)))
-        .dfa_size_limit(64 << 20)
-        .build()
-        .expect("built-in rules compile")
+/// Rule indices paired with one RegexSet over those rules.
+type Sets = Vec<(Vec<usize>, RegexSet)>;
+
+/// Patterns per RegexSet. One set over ~60 patterns outgrows the lazy DFA's cache and falls back
+/// to a much slower engine (LangChain went from 0.3s to 1.9s), so each kind gets a few small sets.
+const RULES_PER_SET: usize = 24;
+
+fn build_sets(ids: &[usize]) -> Sets {
+    ids.chunks(RULES_PER_SET)
+        .map(|chunk| {
+            let set = RegexSetBuilder::new(chunk.iter().map(|&i| multiline(RULES[i].pattern)))
+                .dfa_size_limit(64 << 20)
+                .build()
+                .expect("built-in rules compile");
+            (chunk.to_vec(), set)
+        })
+        .collect()
+}
+
+/// Indices of the rules whose pattern occurs somewhere in `text`, ascending.
+fn matching(sets: &Sets, text: &str) -> Vec<usize> {
+    sets.iter()
+        .flat_map(|(ids, set)| set.matches(text).into_iter().map(|j| ids[j]))
+        .collect()
 }
 
 /// Indices of the rules whose scope covers `path`.
