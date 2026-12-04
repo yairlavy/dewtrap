@@ -10,7 +10,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub const CONFIG_FILE: &str = ".dewtrap.toml";
 
@@ -207,7 +207,13 @@ impl Config {
         } else {
             path
         };
-        !rel.as_os_str().is_empty()
+        // The ignore crate panics on a path with a root or prefix (e.g. "/x" on Windows) and
+        // cannot place "..": neither can be inside the config's tree.
+        let inside = rel
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        inside
+            && !rel.as_os_str().is_empty()
             && self
                 .exclude
                 .matched_path_or_any_parents(rel, is_dir)
@@ -238,8 +244,13 @@ impl Config {
 mod tests {
     use super::*;
 
+    /// An absolute path on every OS ("/repo" is relative on Windows).
+    fn repo() -> PathBuf {
+        std::env::temp_dir().join("repo")
+    }
+
     fn parse(text: &str) -> Result<Config, String> {
-        Config::parse(text, PathBuf::from("/repo"))
+        Config::parse(text, repo())
     }
 
     fn finding(rule_id: &'static str, severity: Severity) -> Finding {
@@ -338,9 +349,13 @@ mod tests {
     fn excludes_match_gitignore_style() {
         let c = parse("[scan]\nexclude = [\"vendor/**\", \"*.min.js\"]").unwrap();
         assert!(c.excluded(Path::new("vendor/lib/a.js"), false));
-        assert!(c.excluded(Path::new("/repo/web/app.min.js"), false));
-        assert!(!c.excluded(Path::new("/repo/web/app.js"), false));
-        assert!(!c.excluded(Path::new("/elsewhere/vendor/a.js"), false));
+        assert!(c.excluded(&repo().join("web/app.min.js"), false));
+        assert!(!c.excluded(&repo().join("web/app.js"), false));
+        let elsewhere = std::env::temp_dir().join("elsewhere/vendor/a.js");
+        assert!(!c.excluded(&elsewhere, false));
+        // Paths the ignore crate cannot place must not panic (a rooted path on Windows, "..").
+        assert!(!c.excluded(Path::new("/vendor/a.js"), false));
+        assert!(!c.excluded(Path::new("../vendor/a.js"), false));
     }
 
     #[test]
