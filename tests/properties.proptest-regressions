@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ae47c01ca5b75e568f9addc73f6245a132ec10ccccd6fa2bff3b377a71643eaf # shrinks to files = [("diff --git a/a.py b/a.py\nindex 1234567..89abcde 100644\n--- a/a.py\n+++ b/a.py\n@@ -1,0 +1 @@ def f():\n+++ a.py\n@@ -2,0 +2 @@ def f():\n+\n", [(1, 1), (2, 2)])]
