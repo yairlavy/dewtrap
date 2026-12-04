@@ -15,6 +15,7 @@ const PATHS: &[&str] = &[
     "Dockerfile",
     "run.sh",
     "notes.md",
+    "k8s.yaml",
 ];
 
 fuzz_target!(|data: &[u8]| {

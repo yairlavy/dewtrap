@@ -33,6 +33,7 @@ fn path_for(scope: Scope) -> &'static str {
         Scope::Workflow => ".github/workflows/ci.yml",
         Scope::C => "main.c",
         Scope::Script => "run.sh",
+        Scope::Config => "k8s.yaml",
     }
 }
 
