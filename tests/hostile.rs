@@ -1,6 +1,11 @@
 //! Hostile-repo suite: the real binary against repositories built to attack it (symlinks out of the
 //! tree, resource exhaustion, hostile file names and encodings, report injection, hook tricks).
-//! See docs/SECURITY_TESTING.md.
+//! See `docs/SECURITY_TESTING.md`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a failed unwrap is a failed test"
+)]
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -344,7 +349,7 @@ fn hostile_file_names_in_directory_mode() {
     // header, location, snippet, caret, fix, blank per finding; then the table row and summary.
     assert_eq!(text.lines().count(), 6 * expected + 2, "{text}");
 
-    let mut want: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
+    let mut want: Vec<String> = NAMES.iter().map(ToString::to_string).collect();
     if bad_created {
         want.push("bad\u{fffd}.py".into());
     }
@@ -375,7 +380,7 @@ fn hostile_file_names_in_directory_mode() {
 fn hostile_file_names_in_staged_and_diff_modes() {
     let (dir, _) = hostile_names_repo("names-git");
     git(&dir, &["add", "-A"]);
-    let mut want: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
+    let mut want: Vec<String> = NAMES.iter().map(ToString::to_string).collect();
     want.sort();
     // shortcut: the non-UTF-8 name is skipped in git modes (see git::parse_diff).
     assert_eq!(files(&json(&dir, &["scan", "--staged"])), want);
@@ -678,7 +683,7 @@ fn hook_install_never_writes_through_a_symlink() {
 // 7. Network
 // ---------------------------------------------------------------------------------------------
 
-/// Runs scans under `strace -f -e trace=network` and fails on any socket that is not AF_UNIX.
+/// Runs scans under `strace -f -e trace=network` and fails on any socket that is not `AF_UNIX`.
 /// Ignored by default: needs strace and ptrace. Run with `cargo test --test hostile -- --ignored`.
 #[cfg(target_os = "linux")]
 #[test]

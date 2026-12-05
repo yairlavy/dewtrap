@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+/// The file name [`Config::find`] looks for.
 pub const CONFIG_FILE: &str = ".dewtrap.toml";
 
 /// A bad or unreadable config file.
@@ -24,7 +25,12 @@ pub struct ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Both parts can carry text from the file: escape it before it reaches a terminal.
-        write!(f, "{}: {}", printable(&self.path), printable(&self.message))
+        write!(
+            f,
+            "cannot load config {}: {}",
+            printable(&self.path),
+            printable(&self.message)
+        )
     }
 }
 
@@ -121,9 +127,9 @@ impl Config {
                 .symlink_metadata()
                 .is_ok_and(|m| m.file_type().is_symlink())
         {
-            return Err(err("is a symlink; refusing to read it".into()));
+            return Err(err("it is a symlink, which could point anywhere".into()));
         }
-        let text = std::fs::read_to_string(path).map_err(|e| err(format!("cannot read: {e}")))?;
+        let text = std::fs::read_to_string(path).map_err(|e| err(e.to_string()))?;
         let dir = path
             .parent()
             .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf);
@@ -132,12 +138,17 @@ impl Config {
     }
 
     /// A config read from git rather than disk; `shown` names it in errors, `dir` anchors excludes.
+    ///
+    /// # Errors
+    ///
+    /// The bytes are not UTF-8, not valid TOML, or hold an unknown key, rule ID, severity or a
+    /// bad exclude pattern.
     pub fn from_bytes(bytes: &[u8], dir: &Path, shown: &str) -> Result<Self, ConfigError> {
         let err = |message: String| ConfigError {
             path: shown.to_string(),
             message,
         };
-        let text = std::str::from_utf8(bytes).map_err(|_| err("is not valid UTF-8".into()))?;
+        let text = std::str::from_utf8(bytes).map_err(|_| err("not valid UTF-8".into()))?;
         Self::parse(text, dir.to_path_buf()).map_err(err)
     }
 

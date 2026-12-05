@@ -59,3 +59,27 @@ proptest = { version = "1", default-features = false, features = ["std", "regex-
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Checked in CI by `cargo clippy --all-targets -- -D warnings`. Pedantic and restriction lints are
+# picked one by one (docs/CODE_STANDARDS.md §1); clippy.toml lets tests unwrap.
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+# restriction
+dbg_macro = "warn"
+expect_used = "warn"
+unwrap_used = "warn"
+# pedantic
+cast_lossless = "warn"
+doc_markdown = "warn"
+items_after_statements = "warn"
+map_unwrap_or = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+needless_pass_by_value = "warn"
+redundant_closure_for_method_calls = "warn"
+return_self_not_must_use = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"

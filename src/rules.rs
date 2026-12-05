@@ -6,11 +6,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How urgent a finding is. Ordered most severe first, so `severity <= threshold` means
+/// "at or above the threshold".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Severity {
+    /// Critical: a live secret or a pattern that is exploitable as written.
     P0,
+    /// High: likely exploitable; the default `--fail-on` threshold.
     P1,
+    /// Medium: risky, but depends on context the regex cannot see.
     P2,
+    /// Low: code quality and hardening; new rules start here.
     P3,
 }
 
@@ -32,8 +38,11 @@ impl std::str::FromStr for Severity {
 pub enum Scope {
     /// Every text file (secrets, hidden unicode, prompts in Markdown).
     Any,
+    /// Python sources and stubs.
     Py,
+    /// JavaScript and TypeScript, including JSX and ES/CommonJS modules.
     Js,
+    /// Python or JavaScript/TypeScript.
     PyJs,
     /// `.github/workflows/*.yml`
     Workflow,
@@ -46,8 +55,9 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// Whether a rule with this scope runs on `path`, judged by its name only (`/`-separated).
     pub fn applies(self, path: &str) -> bool {
-        let ext = path.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+        let ext = path.rsplit_once('.').map_or("", |(_, e)| e);
         let py = matches!(ext, "py" | "pyi");
         let js = matches!(ext, "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs");
         match self {
@@ -75,23 +85,34 @@ impl Scope {
     }
 }
 
+/// One built-in check: a single-line regex plus everything `explain`, SARIF and the fix plan show.
 pub struct Rule {
+    /// `FAMILY-NNN`; public API, never reused once removed.
     pub id: &'static str,
+    /// Default severity; `.dewtrap.toml` can override it.
     pub severity: Severity,
+    /// Which files the rule runs on.
     pub scope: Scope,
+    /// Regex for the `regex` crate, matched per line; `\b` is made ASCII-only before compiling.
     pub pattern: &'static str,
     /// The match is dropped when the same line also matches this.
     pub unless: Option<&'static str>,
     /// The match is kept only if this returns true for the matched text (e.g. an entropy check).
     pub validate: Option<fn(&str) -> bool>,
+    /// One-line title shown with every finding.
     pub message: &'static str,
+    /// Why it matters, for `explain` and SARIF `fullDescription`.
     pub why: &'static str,
+    /// How to fix it, shown with every finding.
     pub fix: &'static str,
+    /// Lines the rule must flag; the unit tests check each one.
     pub bad: &'static [&'static str],
+    /// Lines the rule must not flag; the unit tests check each one.
     pub good: &'static [&'static str],
 }
 
 impl Rule {
+    /// Secret rules get their snippet redacted in every output.
     pub fn is_secret(&self) -> bool {
         self.id.starts_with("SEC-")
     }
@@ -150,7 +171,7 @@ fn entropy(s: &str) -> f64 {
     counts
         .iter()
         .filter(|&&c| c > 0)
-        .map(|&c| -(c as f64 / n) * (c as f64 / n).log2())
+        .map(|&c| -(f64::from(c) / n) * (f64::from(c) / n).log2())
         .sum()
 }
 
@@ -161,6 +182,7 @@ macro_rules! llm_out {
     };
 }
 
+/// Every built-in rule, in the order `dewtrap rules` lists them.
 pub static RULES: &[Rule] = &[
     // ---------- SEC: secrets ----------
     Rule {

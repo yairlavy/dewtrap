@@ -1,0 +1,5 @@
+# A failing unwrap in a test is the test failing.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+# Environment variable names in --help text (clap copies doc comments verbatim) and a project name.
+doc-valid-idents = ["NO_COLOR", "CLICOLOR_FORCE", "LangChain", ".."]

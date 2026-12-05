@@ -1,4 +1,4 @@
-//! The scan engine: one RegexSet pass per file finds which rules can match at all, then only those
+//! The scan engine: one `RegexSet` pass per file finds which rules can match at all, then only those
 //! rules run line by line. Files are scanned in parallel with rayon.
 
 use crate::rules::{RULES, Rule, Severity};
@@ -11,16 +11,26 @@ use std::sync::OnceLock;
 /// Files larger than this are skipped: generated bundles and data dumps, not hand-written code.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
 
+/// One rule match on one line. Serialized as is into the JSON report.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
+    /// The rule's `FAMILY-NNN` ID.
     pub rule_id: &'static str,
+    /// The rule's severity, after any `.dewtrap.toml` override.
     pub severity: Severity,
+    /// Path as shown to the user: relative, `/`-separated.
     pub file: String,
+    /// 1-based line number.
     pub line: usize,
+    /// 1-based column of the match, in chars.
     pub column: usize,
+    /// The rule's one-line title.
     pub message: &'static str,
+    /// The trimmed line, cut to 160 chars; redacted for secret rules.
     pub snippet: String,
+    /// The rule's fix advice.
     pub fix: &'static str,
+    /// Stable ID for baselines; see [`fingerprint`].
     pub fingerprint: String,
     /// The match inside `snippet` as (first char, char count), for the text report's caret.
     /// `None` when the snippet is redacted or the match lies past its end. Not serialized.
@@ -30,11 +40,15 @@ pub struct Finding {
 
 /// A file to scan. `added` holds the 1-based line ranges a diff added; `None` means every line.
 pub struct Source {
+    /// Path as shown in findings: relative, `/`-separated.
     pub path: String,
+    /// Decoded file content.
     pub text: String,
+    /// Inclusive 1-based line ranges to report on; `None` reports on every line.
     pub added: Option<Vec<(usize, usize)>>,
 }
 
+/// Compiled rules plus the per-kind prefilter sets. Build one and share it across files.
 pub struct Engine {
     set: OnceLock<Sets>,
     /// One smaller set per file kind, built on first use so a one-file hook run compiles only one.
@@ -46,6 +60,11 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Compiles every rule's line pattern; the prefilter sets are built later, on first use.
+    ///
+    /// # Panics
+    ///
+    /// If a built-in pattern does not compile, which the unit tests rule out.
     pub fn new() -> Self {
         let groups = [
             "a.py",
@@ -59,6 +78,7 @@ impl Engine {
         .iter()
         .map(|p| (applicable(p), OnceLock::new()))
         .collect();
+        #[allow(clippy::expect_used, reason = "cannot fail: built-in patterns, tested")]
         let compile = |p: &str| Regex::new(&ascii_boundaries(p)).expect("built-in rules compile");
         let patterns = RULES.iter().map(|r| compile(r.pattern)).collect();
         let unless = RULES.iter().map(|r| r.unless.map(compile)).collect();
@@ -73,11 +93,14 @@ impl Engine {
     }
 
     /// Make suppressions without `reason="..."` silence nothing.
+    #[must_use]
     pub fn require_reason(mut self, yes: bool) -> Self {
         self.require_reason = yes;
         self
     }
 
+    /// Scans files in parallel; findings come back sorted by file, line and rule, so the output
+    /// does not depend on thread scheduling.
     pub fn scan_all(&self, sources: &[Source]) -> Vec<Finding> {
         let mut findings: Vec<Finding> =
             sources.par_iter().flat_map_iter(|s| self.scan(s)).collect();
@@ -85,6 +108,7 @@ impl Engine {
         findings
     }
 
+    /// Scans one file, in line order.
     pub fn scan(&self, src: &Source) -> Vec<Finding> {
         let ids = applicable(&src.path);
         let candidates: Vec<usize> = match self.groups.iter().find(|(g, _)| *g == ids) {
@@ -145,16 +169,17 @@ impl Default for Engine {
 }
 
 /// The set runs over whole files, so `^`/`$` must mean line start/end, as they do per line.
-/// Rule indices paired with one RegexSet over those rules.
+/// Rule indices paired with one `RegexSet` over those rules.
 type Sets = Vec<(Vec<usize>, RegexSet)>;
 
-/// Patterns per RegexSet. One set over ~60 patterns outgrows the lazy DFA's cache and falls back
+/// Patterns per `RegexSet`. One set over ~60 patterns outgrows the lazy DFA's cache and falls back
 /// to a much slower engine (LangChain went from 0.3s to 1.9s), so each kind gets a few small sets.
 const RULES_PER_SET: usize = 24;
 
 fn build_sets(ids: &[usize]) -> Sets {
     ids.chunks(RULES_PER_SET)
         .map(|chunk| {
+            #[allow(clippy::expect_used, reason = "cannot fail: built-in patterns, tested")]
             let set = RegexSetBuilder::new(chunk.iter().map(|&i| multiline(RULES[i].pattern)))
                 .dfa_size_limit(64 << 20)
                 .build()
@@ -245,6 +270,8 @@ pub fn load(path: &std::path::Path, display: String) -> Option<Source> {
     from_bytes(display, &bytes, None)
 }
 
+/// Decodes file bytes for scanning (UTF-8, UTF-8 with BOM, or UTF-16 with BOM, lossily); `None`
+/// for oversized or binary content.
 pub fn from_bytes(
     path: String,
     bytes: &[u8],

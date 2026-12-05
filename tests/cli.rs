@@ -1,4 +1,9 @@
 //! End-to-end: the real binary against a real git repository.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a failed unwrap is a failed test"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -208,7 +213,7 @@ fn config_file_and_expiring_suppressions() {
     assert_eq!(out.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("dewtrap: error: .dewtrap.toml: unknown rule ID FOO-001"),
+            .contains("dewtrap: error: cannot load config .dewtrap.toml: unknown rule ID FOO-001"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
