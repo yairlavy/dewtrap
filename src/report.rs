@@ -5,20 +5,89 @@ use crate::scan::Finding;
 use serde_json::json;
 use std::fmt::Write;
 
-pub fn text(findings: &[Finding]) -> String {
+// ANSI codes, added only around text we wrote or text already passed through `printable`.
+const RESET: &str = "\x1b[0m";
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const GREEN: &str = "\x1b[1;32m";
+
+fn severity_color(s: Severity) -> &'static str {
+    match s {
+        Severity::P0 => "\x1b[1;31m",
+        Severity::P1 => "\x1b[31m",
+        Severity::P2 => "\x1b[33m",
+        Severity::P3 => "\x1b[34m",
+    }
+}
+
+/// rustc-style diagnostics, then a table of counts per severity with its top rules, then the
+/// [`summary`] line. `color` adds ANSI codes; the caller decides when (terminal, NO_COLOR, ...).
+pub fn text(findings: &[Finding], color: bool) -> String {
+    let paint = |code: &str, s: &str| {
+        if color {
+            format!("{code}{s}{RESET}")
+        } else {
+            s.to_string()
+        }
+    };
+    let sev = |s: Severity| paint(severity_color(s), &format!("{s:?}"));
     let mut s = String::new();
     for f in findings {
+        // shortcut: no caret under the match; the snippet is trimmed and Finding does not keep the
+        // indent or match length. Add a #[serde(skip)] span to Finding when a caret is wanted.
+        let n = f.line.to_string();
+        let pad = " ".repeat(n.len());
         let _ = writeln!(
             s,
-            "{}:{}:{}  {:?} {}  {}",
+            "{} {}  {}",
+            sev(f.severity),
+            paint(BOLD, f.rule_id),
+            paint(BOLD, f.message)
+        );
+        let _ = writeln!(
+            s,
+            "{pad}{} {}:{}:{}",
+            paint(DIM, "-->"),
             printable(&f.file),
             f.line,
-            f.column,
-            f.severity,
-            f.rule_id,
-            f.message
+            f.column
         );
-        let _ = writeln!(s, "    {}\n    fix: {}", printable(&f.snippet), f.fix);
+        let _ = writeln!(
+            s,
+            "{} {}",
+            paint(DIM, &format!("{n} |")),
+            printable(&f.snippet)
+        );
+        let _ = writeln!(
+            s,
+            "{pad} {} {}\n",
+            paint(DIM, "="),
+            paint(GREEN, "fix:") + " " + f.fix
+        );
+    }
+    for sv in [Severity::P0, Severity::P1, Severity::P2, Severity::P3] {
+        let mut rules: Vec<(usize, &str)> = Vec::new();
+        for f in findings.iter().filter(|f| f.severity == sv) {
+            match rules.iter_mut().find(|(_, id)| *id == f.rule_id) {
+                Some(r) => r.0 += 1,
+                None => rules.push((1, f.rule_id)),
+            }
+        }
+        if rules.is_empty() {
+            continue;
+        }
+        rules.sort_by_key(|&(count, id)| (std::cmp::Reverse(count), id));
+        let total: usize = rules.iter().map(|r| r.0).sum();
+        let top: Vec<String> = rules
+            .iter()
+            .take(3)
+            .map(|(c, id)| format!("{id} {c}"))
+            .collect();
+        let more = match rules.len().saturating_sub(3) {
+            0 => String::new(),
+            m => format!(", +{m} more"),
+        };
+        let _ = writeln!(s, "{}  {total:>5}  {}{more}", sev(sv), top.join(", "));
     }
     let _ = writeln!(s, "{}", summary(findings));
     s
@@ -237,13 +306,30 @@ mod tests {
             text: "eval(x) # \u{1b}]0;owned\u{7}\u{202e}\n".into(),
             added: None,
         });
-        let out = text(&found);
+        let out = text(&found, false);
         assert!(
             !out.chars()
                 .any(|c| c == '\u{1b}' || c == '\u{7}' || c == '\u{202e}'),
             "{out}"
         );
         assert!(out.contains("\\u{1b}"));
+    }
+
+    #[test]
+    fn color_codes_are_ours_only() {
+        let found = Engine::new().scan(&Source {
+            path: "a\u{1b}[2J.py".into(),
+            text: "eval(x) # \u{1b}]0;owned\u{7}\n".into(),
+            added: None,
+        });
+        assert!(!text(&found, false).contains('\u{1b}'));
+        let colored = text(&found, true);
+        let codes = [RESET, BOLD, DIM, GREEN, severity_color(Severity::P1)];
+        assert!(codes.iter().all(|c| colored.contains(c)), "{colored:?}");
+        let stripped = codes.iter().fold(colored.clone(), |s, c| s.replace(c, ""));
+        assert!(!stripped.contains('\u{1b}'), "{stripped:?}");
+        assert!(stripped.contains("a\\u{1b}[2J.py") && stripped.contains("# \\u{1b}]0;owned"));
+        assert_eq!(stripped, text(&found, false));
     }
 
     #[test]

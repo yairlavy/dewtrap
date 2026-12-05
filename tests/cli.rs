@@ -314,3 +314,31 @@ fn diff_ref_that_looks_like_an_option_is_rejected() {
             .starts_with("pwned")
     }));
 }
+
+#[test]
+fn color_follows_flag_env_and_output_file() {
+    let dir = repo("color");
+    std::fs::write(dir.join("app.py"), "eval(x)\n").unwrap();
+    let has_esc = |env: &[(&str, &str)], args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_dewtrap"))
+            .arg("scan")
+            .args(args)
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .envs(env.iter().copied())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        out.stdout.contains(&0x1b)
+    };
+    assert!(!has_esc(&[], &[]), "a pipe is not a terminal");
+    assert!(has_esc(&[], &["--color", "always"]));
+    assert!(has_esc(&[("CLICOLOR_FORCE", "1")], &[]));
+    assert!(!has_esc(&[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")], &[]));
+    assert!(has_esc(&[("NO_COLOR", "")], &["--color", "always"]));
+    assert!(!has_esc(&[("CLICOLOR_FORCE", "1")], &["--color", "never"]));
+    let report = dir.join("report.txt");
+    has_esc(&[], &["--color", "always", "-o", report.to_str().unwrap()]);
+    let written = std::fs::read(&report).unwrap();
+    assert!(written.starts_with(b"P1 INJ-005") && !written.contains(&0x1b));
+}

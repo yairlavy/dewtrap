@@ -66,7 +66,7 @@ fn check(name: &str, actual: &str) {
 
 #[test]
 fn text_snapshot() {
-    check("findings.txt", &report::text(&findings()));
+    check("findings.txt", &report::text(&findings(), false));
 }
 
 #[test]
