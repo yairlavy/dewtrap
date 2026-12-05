@@ -31,6 +31,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- One NUL byte no longer makes a text file count as binary (it could hide a secret or an `eval` in a JS comment); files are binary by magic number or by a high share of control bytes. UTF-16 files with a BOM are decoded and scanned; a UTF-8 BOM is stripped.
 - In `--diff` mode the config is read from the base (where the branch forked), not from the branch under review, so a pull request can no longer add a `.dewtrap.toml` that disables rules.
 - A `--diff` value starting with `-` reached git as an option (`--diff=--output=FILE` created a file); it is now refused with exit code 2.
 - Corrupt hunk numbers (`@@ -1 +<huge>,<huge> @@`) could overflow in diff parsing; found by fuzzing.
