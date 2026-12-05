@@ -132,7 +132,7 @@ result = eval(expr)  # dewtrap:ignore INJ-005 reason="input is a constant table"
 
 ### Configuration
 
-dewtrap reads `.dewtrap.toml` from the scanned directory or the nearest parent, up to the git root (in `--staged` and `--diff` modes, from the git root). `--config PATH` uses another file and `--no-config` ignores it.
+dewtrap reads `.dewtrap.toml` from the scanned directory or the nearest parent, up to the git root (in `--staged` mode, from the git root). In `--diff BASE` mode it reads the version committed where the branch forked from `BASE`, so a pull request cannot turn off the rules that review it; if the branch changes the file, a warning says the base version was used. `--config PATH` uses another file and `--no-config` ignores it.
 
 ```toml
 [rules]

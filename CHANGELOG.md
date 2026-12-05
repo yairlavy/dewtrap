@@ -30,6 +30,8 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Fixed
 
+- In `--diff` mode the config is read from the base (where the branch forked), not from the branch under review, so a pull request can no longer add a `.dewtrap.toml` that disables rules.
+- A `--diff` value starting with `-` reached git as an option (`--diff=--output=FILE` created a file); it is now refused with exit code 2.
 - Corrupt hunk numbers (`@@ -1 +<huge>,<huge> @@`) could overflow in diff parsing; found by fuzzing.
 - Hostile-repo suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`) found and fixed, mostly in hook and CI modes:
   - an added line that looks like a diff header (`++ b/x`) hid the rest of the file's changes;

@@ -256,3 +256,61 @@ fn hostile_git_config_runs_nothing() {
         assert!(!marker(name).exists(), "git ran the {name} command");
     }
 }
+
+/// In --diff mode the config comes from where the branch forked: a change under review cannot
+/// switch off the rules that review it.
+#[test]
+fn diff_mode_uses_the_config_from_the_base() {
+    let dir = repo("config-base");
+    std::fs::write(dir.join(".dewtrap.toml"), "[rules]\ndisable = [\"SLOP\"]\n").unwrap();
+    std::fs::write(dir.join("app.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    // The PR turns off INJ in the config and adds an eval; the base config disables SLOP only.
+    std::fs::write(
+        dir.join(".dewtrap.toml"),
+        "[rules]\ndisable = [\"INJ\", \"SLOP\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.py"), "x = 1\neval(user_input)\n").unwrap();
+    git(&dir, &["commit", "-qam", "pr"]);
+
+    let out = dewtrap(&dir, &["scan", "--diff", "base"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stdout.contains("INJ-005"),
+        "base config must apply:\n{stdout}"
+    );
+    assert!(stderr.contains("differs from the base"), "{stderr}");
+    assert_eq!(out.status.code(), Some(1));
+
+    // --config still wins: an explicit file is the caller's choice.
+    let out = dewtrap(
+        &dir,
+        &["scan", "--diff", "base", "--config", ".dewtrap.toml"],
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
+}
+
+/// A --diff value that starts with "-" would reach git as an option (`--output=FILE` writes a file).
+#[test]
+fn diff_ref_that_looks_like_an_option_is_rejected() {
+    let dir = repo("diff-option");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    let target = dir.join("pwned");
+    let out = dewtrap(
+        &dir,
+        &["scan", &format!("--diff=--output={}", target.display())],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(std::fs::read_dir(&dir).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("pwned")
+    }));
+}

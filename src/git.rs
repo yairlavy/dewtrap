@@ -31,6 +31,23 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
+/// A ref from the command line or CI, refused if git would read it as an option
+/// (`--diff=--output=FILE` made `git diff` write a file).
+fn checked_ref(base: &str) -> Result<&str> {
+    if base.starts_with('-') {
+        bail!("--diff {base:?}: looks like an option, not a git ref");
+    }
+    Ok(base)
+}
+
+/// `path` as committed where HEAD forked from `base`, or `None` if it did not exist there.
+pub fn file_at_fork(root: &Path, base: &str, path: &str) -> Result<Option<Vec<u8>>> {
+    let fork = git(root, &["merge-base", checked_ref(base)?, "HEAD"])?;
+    let spec = format!("{}:{path}", String::from_utf8_lossy(&fork).trim());
+    // merge-base succeeded, so the only way cat-file fails is that the file is not in that tree.
+    Ok(git(root, &["cat-file", "blob", &spec]).ok())
+}
+
 pub fn root() -> Result<PathBuf> {
     let out = git(Path::new("."), &["rev-parse", "--show-toplevel"])?;
     Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
@@ -59,7 +76,7 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
     match target {
         Target::Staged => args.push("--cached"),
         Target::Since(base) => {
-            range = format!("{base}...HEAD");
+            range = format!("{}...HEAD", checked_ref(base)?);
             args.push(&range);
         }
     }
