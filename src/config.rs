@@ -131,6 +131,16 @@ impl Config {
         Self::parse(&text, dir).map_err(err)
     }
 
+    /// A config read from git rather than disk; `shown` names it in errors, `dir` anchors excludes.
+    pub fn from_bytes(bytes: &[u8], dir: &Path, shown: &str) -> Result<Self, ConfigError> {
+        let err = |message: String| ConfigError {
+            path: shown.to_string(),
+            message,
+        };
+        let text = std::str::from_utf8(bytes).map_err(|_| err("is not valid UTF-8".into()))?;
+        Self::parse(text, dir.to_path_buf()).map_err(err)
+    }
+
     fn parse(text: &str, dir: PathBuf) -> Result<Self, String> {
         let file: File = toml::from_str(text).map_err(|e| {
             // Only the message and line: the TOML error's source excerpt would echo file content.

@@ -153,10 +153,35 @@ fn load_config(args: &ScanArgs, start: &Path) -> Result<Option<Config>> {
     Ok(config)
 }
 
+/// In --diff mode the config comes from where HEAD forked from `base`: the change under review
+/// must not be able to turn off the rules that review it. `--config` and `--no-config` still win.
+fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<Config>> {
+    if args.no_config || args.config.is_some() {
+        return load_config(args, root);
+    }
+    let name = ".dewtrap.toml";
+    let at_base = git::file_at_fork(root, base, name)?;
+    if std::fs::read(root.join(name)).ok() != at_base {
+        eprintln!(
+            "dewtrap: warning: {name} differs from the base ({base}); using the base version"
+        );
+    }
+    let config = at_base
+        .map(|bytes| Config::from_bytes(&bytes, root, &format!("{base}:{name}")))
+        .transpose()?;
+    for w in config.iter().flat_map(Config::warnings) {
+        eprintln!("dewtrap: warning: {w}");
+    }
+    Ok(config)
+}
+
 fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
     let (sources, config) = if args.staged || args.diff.is_some() {
         let root = git::root()?;
-        let config = load_config(&args, &root)?;
+        let config = match &args.diff {
+            Some(base) => load_base_config(&args, &root, base)?,
+            None => load_config(&args, &root)?,
+        };
         let ignore = ignore_file(&root);
         let target = match &args.diff {
             Some(base) => git::Target::Since(base.clone()),
