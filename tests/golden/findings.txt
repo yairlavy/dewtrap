@@ -6,21 +6,25 @@ P0 SEC-001  AWS access key ID in source
 P1 INJ-005  eval/exec on a non-literal
  --> app/views.py:3:9
 3 | result = eval(user_input)  # ``` fence breaker
+  |          ^^^^^^
   = fix: Parse instead of evaluating: json.loads or ast.literal_eval.
 
 P3 LOG-001  f-string inside a logging call
  --> app/views.py:4:1
 4 | logger.info(f"user {user} logged in")
+  | ^^^^^^^^^^^^^^
   = fix: Pass values as arguments: logger.info("user %s logged in", user).
 
 P3 SLOP-001  TODO without a ticket
  --> app/views.py:5:3
 5 | # TODO handle errors
+  |   ^^^^
   = fix: Finish it, or link an issue: TODO(#123).
 
 P2 INJ-009  HTML sink without sanitizing
  --> web/app.js:1:3
 1 | el.innerHTML = userInput;
+  |   ^^^^^^^^^^^^^
   = fix: Use textContent, or sanitize with DOMPurify first.
 
 P0      1  SEC-001 1

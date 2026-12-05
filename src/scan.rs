@@ -22,6 +22,10 @@ pub struct Finding {
     pub snippet: String,
     pub fix: &'static str,
     pub fingerprint: String,
+    /// The match inside `snippet` as (first char, char count), for the text report's caret.
+    /// `None` when the snippet is redacted or the match lies past its end. Not serialized.
+    #[serde(skip)]
+    pub span: Option<(usize, usize)>,
 }
 
 /// A file to scan. `added` holds the 1-based line ranges a diff added; `None` means every line.
@@ -126,6 +130,7 @@ impl Engine {
                     snippet: snippet(rule, line),
                     fix: rule.fix,
                     fingerprint: fingerprint(rule.id, &src.path, line),
+                    span: span(rule, line, m.start(), m.end()),
                 });
             }
         }
@@ -183,9 +188,25 @@ fn ascii_boundaries(pattern: &str) -> String {
     pattern.replace(r"\b", r"(?-u:\b)")
 }
 
+/// Where the match `start..end` (byte offsets in `line`) sits in [`snippet`]'s trimmed text.
+fn span(rule: &Rule, line: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    if rule.is_secret() {
+        return None;
+    }
+    // Some patterns also match the character before the keyword (`(^|[^.\w])eval`): skip its spaces.
+    let start = start + (line[start..end].len() - line[start..end].trim_start().len());
+    let indent = line.len() - line.trim_start().len();
+    let first = line[indent.min(start)..start].chars().count();
+    let len = line[start..end].chars().count().max(1);
+    (first < SNIPPET_CHARS).then(|| (first, len.min(SNIPPET_CHARS - first)))
+}
+
+/// Longest snippet kept, in chars.
+const SNIPPET_CHARS: usize = 160;
+
 fn snippet(rule: &Rule, line: &str) -> String {
     let line = line.trim();
-    let s: String = line.chars().take(160).collect();
+    let s: String = line.chars().take(SNIPPET_CHARS).collect();
     if rule.is_secret() {
         // Never print the secret itself: keep the first 12 characters as a locator.
         format!("{}… (redacted)", s.chars().take(12).collect::<String>())

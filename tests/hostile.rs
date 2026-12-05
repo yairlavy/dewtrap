@@ -341,7 +341,8 @@ fn hostile_file_names_in_directory_mode() {
     let expected = NAMES.len() + usize::from(bad_created);
     let locations = text.lines().filter(|l| l.starts_with(" --> ")).count();
     assert_eq!(locations, expected, "{text}");
-    assert_eq!(text.lines().count(), 5 * expected + 2, "{text}");
+    // header, location, snippet, caret, fix, blank per finding; then the table row and summary.
+    assert_eq!(text.lines().count(), 6 * expected + 2, "{text}");
 
     let mut want: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
     if bad_created {

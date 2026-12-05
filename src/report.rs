@@ -33,8 +33,6 @@ pub fn text(findings: &[Finding], color: bool) -> String {
     let sev = |s: Severity| paint(severity_color(s), &format!("{s:?}"));
     let mut s = String::new();
     for f in findings {
-        // shortcut: no caret under the match; the snippet is trimmed and Finding does not keep the
-        // indent or match length. Add a #[serde(skip)] span to Finding when a caret is wanted.
         let n = f.line.to_string();
         let pad = " ".repeat(n.len());
         let _ = writeln!(
@@ -58,6 +56,19 @@ pub fn text(findings: &[Finding], color: bool) -> String {
             paint(DIM, &format!("{n} |")),
             printable(&f.snippet)
         );
+        if let Some((first, len)) = f.span {
+            // Measure on the escaped text, so a control character before the match cannot shift the caret.
+            let before: String = f.snippet.chars().take(first).collect();
+            let matched: String = f.snippet.chars().skip(first).take(len).collect();
+            let indent = " ".repeat(printable(&before).chars().count());
+            let carets = "^".repeat(printable(&matched).chars().count().max(1));
+            let _ = writeln!(
+                s,
+                "{pad} {} {indent}{}",
+                paint(DIM, "|"),
+                paint(severity_color(f.severity), &carets)
+            );
+        }
         let _ = writeln!(
             s,
             "{pad} {} {}\n",
