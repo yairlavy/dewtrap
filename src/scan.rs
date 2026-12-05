@@ -229,14 +229,56 @@ pub fn from_bytes(
     bytes: &[u8],
     added: Option<Vec<(usize, usize)>>,
 ) -> Option<Source> {
-    if bytes.len() > MAX_FILE_BYTES || bytes[..bytes.len().min(8192)].contains(&0) {
+    if bytes.len() > MAX_FILE_BYTES {
         return None;
     }
-    Some(Source {
-        path,
-        text: String::from_utf8_lossy(bytes).into_owned(),
-        added,
-    })
+    let text = match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes)?,
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes)?,
+        _ if is_binary(bytes) => return None,
+        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .into_owned(),
+    };
+    Some(Source { path, text, added })
+}
+
+/// Decodes UTF-16 after its BOM, lossily; `None` if the decoded text still looks binary (UTF-32).
+fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    let text: String = char::decode_utf16(bytes.chunks_exact(2).map(|p| unit([p[0], p[1]])))
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    (!is_binary(text.as_bytes())).then_some(text)
+}
+
+/// Magic numbers that no source file can start with (each holds a control or non-UTF-8 byte), so
+/// claiming one cannot hide a script. `GIF89a`, `%PDF-` and a bare `MZ` are printable and can open
+/// a working polyglot script; those formats are left to the control-byte share in `is_binary`.
+const BINARY_MAGIC: &[&[u8]] = &[
+    b"\x7fELF",
+    b"MZ\x90\0",         // PE
+    b"\xfe\xed\xfa",     // Mach-O, big-endian
+    b"\xce\xfa\xed\xfe", // Mach-O 32, little-endian
+    b"\xcf\xfa\xed\xfe", // Mach-O 64, little-endian
+    b"\xca\xfe\xba\xbe", // Mach-O fat, Java class
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff", // JPEG
+    b"PK\x03\x04",   // ZIP, JAR, DOCX
+    b"\x1f\x8b",     // gzip
+    b"\0asm",        // wasm
+    b"SQLite format 3\0",
+];
+
+/// A known magic number, or more than 1/16 of the first 8 KiB (and more than 64) are control bytes
+/// other than \t \n \x0c \r and ESC. Compressed or random data has ~11% of those and text almost
+/// none, so a stray NUL in a comment, even in a tiny file, no longer hides it. Hundreds of NULs up
+/// front still do, by design.
+fn is_binary(bytes: &[u8]) -> bool {
+    let sample = &bytes[..bytes.len().min(8192)];
+    let control = sample
+        .iter()
+        .filter(|&&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | 0x0c | b'\r' | 0x1b)) || b == 0x7f)
+        .count();
+    control > 64.max(sample.len() / 16) || BINARY_MAGIC.iter().any(|m| bytes.starts_with(m))
 }
 
 #[cfg(test)]
@@ -352,7 +394,55 @@ mod tests {
 
     #[test]
     fn skips_binary_and_huge_files() {
-        assert!(from_bytes("a".into(), b"ab\0cd", None).is_none());
-        assert!(from_bytes("a".into(), &vec![b'a'; MAX_FILE_BYTES + 1], None).is_none());
+        let skipped = |b: &[u8]| from_bytes("a".into(), b, None).is_none();
+        assert!(skipped(&vec![b'a'; MAX_FILE_BYTES + 1]));
+        for magic in BINARY_MAGIC {
+            assert!(skipped(
+                &[magic, &b"text after the magic number"[..]].concat()
+            ));
+        }
+        // Compressed-looking data (a cheap LCG) and NUL-heavy data, with no magic number.
+        let mut x: u32 = 1;
+        let noise: Vec<u8> = (0..8192)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (x >> 24) as u8
+            })
+            .collect();
+        assert!(skipped(&noise));
+        assert!(skipped(&b"a\0".repeat(100)));
+        assert!(!skipped(b"// \0\neval(x)\n"));
+        // UTF-32 LE: its BOM starts like UTF-16 LE, but the decoded text is half NULs.
+        assert!(skipped(
+            &[&b"\xff\xfe\0\0"[..], &b"a\0\0\0".repeat(100)].concat()
+        ));
+    }
+
+    #[test]
+    fn scans_text_with_a_stray_nul_bom_or_utf16() {
+        let e = Engine::new();
+        let secret = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"\neval(x)\n");
+        let found = |path: &str, b: &[u8]| {
+            let src = from_bytes(path.into(), b, None).expect("scanned as text");
+            e.scan(&src)
+                .iter()
+                .map(|f| (f.line, f.column))
+                .collect::<Vec<_>>()
+        };
+        let nul = format!("// \0\n{secret}");
+        assert_eq!(found("a.js", nul.as_bytes()), [(2, 8), (3, 1)]);
+        let bom = format!("\u{feff}{secret}");
+        assert_eq!(found("a.py", bom.as_bytes()), [(1, 8), (2, 1)]);
+        for be in [false, true] {
+            let mut b = if be {
+                vec![0xfe, 0xff]
+            } else {
+                vec![0xff, 0xfe]
+            };
+            for u in secret.encode_utf16() {
+                b.extend(if be { u.to_be_bytes() } else { u.to_le_bytes() });
+            }
+            assert_eq!(found("a.py", &b), [(1, 8), (2, 1)], "be={be}");
+        }
     }
 }
