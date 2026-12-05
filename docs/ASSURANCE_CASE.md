@@ -31,6 +31,7 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | Silencing findings forever | Suppressions can carry `expires=`; an expired suppression stops working; `--require-reason` refuses bare ones | Suppression tests in `src/suppress.rs` |
 | Denial of service | At most 1 MiB is read per file; regexes run in the linear-time `regex` crate; rule sets are split so the fast engine stays in use | Size and shape cases in `tests/hostile.rs`, benchmark in the PR checklist |
 | Misleading the terminal | Control and bidi characters from the repo are printed as `\u{..}` | `text_output_escapes_terminal_control_characters` |
+| Escapes through error messages | A ref with control characters is refused; git's stderr is escaped like repo text | `git_errors_cannot_carry_terminal_escapes` |
 | Misleading an AI agent reading the fix plan | Snippets and names sit inside fences and code spans they cannot close; the plan says its content is data; the verify command shell-quotes the path | Report cases in `tests/hostile.rs`, `tests/golden/findings.md` |
 | Leaking secrets through reports or logs | Secret snippets are redacted to a short prefix; config errors print no file content | Golden snapshots in `tests/golden/` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
