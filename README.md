@@ -17,14 +17,24 @@
   <a href="#rules"><img alt="137 rules" src="https://img.shields.io/badge/rules-137-informational"></a>
 </p>
 
-Fast, fully local code scanner for AI-era codebases. Catches prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code. One Rust binary, no network. Outputs SARIF and a fix plan an AI agent can turn into a PR.
-
-dewtrap catches bugs before they land: a deterministic, offline scanner for code that calls LLMs, runs agents and builds prompts.
+**Catch the bugs AI-era code ships with, before they land.** dewtrap finds prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code.
+One Rust binary: offline, deterministic, and fast enough to run on every commit.
+Findings go to your terminal, to GitHub code scanning as SARIF, or into a fix plan an AI coding agent can turn into a PR.
 
 - **Local.** One static binary. It never opens a network connection and never runs the code it scans.
 - **Diff-aware.** In a hook it reads only what you are committing or pushing, and reports only the lines you added.
 - **Fast.** One regex-set pass per file, all files in parallel. A full scan of [LangChain](https://github.com/langchain-ai/langchain) (3,314 files, 438K lines of Python) takes about 0.13 s on 2 cores.
 - **Built for AI code.** Rules for LLM output reaching `eval`/SQL/HTML, user text in system prompts, agents with shell tools or disabled permission checks, hidden Unicode in prompt and rules files, and GitHub Actions script injection.
+
+## Quickstart
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yairlavy/dewtrap/main/install.sh | sh   # Linux, macOS; Windows: see Install
+dewtrap scan .              # scan this repo
+dewtrap hook install        # from now on, scan what you commit (add --pre-push for pushes too)
+```
+
+To scan every pull request, add the [GitHub Action](#github-action). To have your coding agent run and fix scans, install a [plugin](#coding-agents).
 
 ## Install
 
