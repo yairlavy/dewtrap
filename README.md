@@ -325,6 +325,10 @@ Rules are line-level regexes today. The [design doc](https://claude.ai/artifact/
 - [docs/BRANCHING.md](docs/BRANCHING.md): trunk-based flow and branch protection
 - [docs/research/vulnerabilities.md](docs/research/vulnerabilities.md): vulnerability classes and how static rules map to them
 - [docs/research/pwn-college.md](docs/research/pwn-college.md): pwn.college modules mapped to rules, with tested regexes and the classes regex cannot catch
+- [ROADMAP.md](ROADMAP.md): what comes next
+- [docs/ASSURANCE_CASE.md](docs/ASSURANCE_CASE.md): why it is safe to run dewtrap on untrusted code, threat by threat
+- [docs/SECURITY_TESTING.md](docs/SECURITY_TESTING.md): the hostile-repo test suite
+- [GOVERNANCE.md](GOVERNANCE.md): how decisions and releases are made
 - [docs/claude-code-integration.md](docs/claude-code-integration.md): skills, agents and hooks
 
 ## License
