@@ -24,6 +24,7 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ### Changed
 
+- Terminal output in the style of compiler diagnostics: a severity and rule header, a `-->` location line, the line with a number gutter, the fix, and a per-severity summary table. Colors with `--color auto|always|never`, honoring `NO_COLOR` and `CLICOLOR_FORCE`; files written with `-o` are never colored. The final `dewtrap: N findings (...)` line is unchanged.
 - JSON output has `schema_version: 1`. SARIF rules carry `helpUri`, `tags` (security or quality), `problem.severity` and GitHub `security-severity`, so code scanning shows Critical/High/Medium/Low.
 - Rule sets are split into chunks of 24 patterns so the regex engine stays on its fast path as rules grow (19 new rules would otherwise have made LangChain 6x slower).
 - Each file runs only the rules for its kind, with sets built on first use (LangChain: 0.50s to 0.31s).

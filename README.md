@@ -60,6 +60,20 @@ dewtrap rules                     # list rules
 dewtrap explain LLM-001           # why it matters, how to fix, examples
 ```
 
+The text report reads like a compiler diagnostic, then counts findings per severity with the top rules:
+
+```text
+P1 INJ-005  eval/exec on a non-literal
+ --> app/views.py:3:9
+3 | result = eval(user_input)
+  = fix: Parse instead of evaluating: json.loads or ast.literal_eval.
+
+P1      1  INJ-005 1
+dewtrap: 1 findings (P0 0, P1 1, P2 0, P3 0)
+```
+
+The last line keeps this exact shape for scripts. Color: `--color auto` (default) colors only when stdout is a terminal and [`NO_COLOR`](https://no-color.org) is unset or empty; a non-empty `CLICOLOR_FORCE` forces it, and `NO_COLOR` wins over both. `--color always` and `--color never` override the environment. A report written with `-o` is never colored. Paths and snippets from the scanned repo show control and bidi characters as `\u{..}`, so a file cannot send escape codes to your terminal.
+
 Exit codes: `0` clean, `1` a finding at or above `--fail-on` (default `P1`, or `fail_on` in `.dewtrap.toml`), `2` tool error, including a bad config.
 
 ### Before every commit and push

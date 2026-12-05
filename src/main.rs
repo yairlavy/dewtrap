@@ -52,6 +52,10 @@ struct ScanArgs {
     /// Write the report here instead of stdout.
     #[arg(long, short)]
     output: Option<PathBuf>,
+    /// Color the text report. auto: only on a terminal, and not when NO_COLOR is set
+    /// (CLICOLOR_FORCE forces it). A file written with -o is never colored.
+    #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
     /// Exit with 1 when a finding is at or above this severity [default: P1, or `fail_on` in
     /// .dewtrap.toml].
     #[arg(long)]
@@ -79,6 +83,13 @@ enum Format {
     Json,
     Sarif,
     Md,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ColorChoice {
+    Auto,
+    Always,
+    Never,
 }
 
 #[derive(Subcommand)]
@@ -233,7 +244,7 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
     }
 
     let out = match args.format {
-        Format::Text => report::text(&findings),
+        Format::Text => report::text(&findings, use_color(args.color, args.output.is_some())),
         Format::Json => report::json(&findings, &warnings),
         Format::Sarif => report::sarif(&findings),
         Format::Md => report::markdown(&findings),
@@ -250,6 +261,20 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// See <https://no-color.org> and <https://bixense.com/clicolors/>; NO_COLOR wins over CLICOLOR_FORCE.
+fn use_color(choice: ColorChoice, to_file: bool) -> bool {
+    use std::io::IsTerminal;
+    let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    !to_file
+        && match choice {
+            ColorChoice::Always => true,
+            ColorChoice::Never => false,
+            ColorChoice::Auto => {
+                !set("NO_COLOR") && (set("CLICOLOR_FORCE") || std::io::stdout().is_terminal())
+            }
+        }
 }
 
 fn fails(findings: &[Finding], threshold: Severity) -> bool {

@@ -339,7 +339,9 @@ fn hostile_file_names_in_directory_mode() {
     );
     // Every name sits on one report line: a newline in a name cannot forge another finding.
     let expected = NAMES.len() + usize::from(bad_created);
-    assert_eq!(text.lines().count(), 3 * expected + 1, "{text}");
+    let locations = text.lines().filter(|l| l.starts_with(" --> ")).count();
+    assert_eq!(locations, expected, "{text}");
+    assert_eq!(text.lines().count(), 5 * expected + 2, "{text}");
 
     let mut want: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
     if bad_created {
