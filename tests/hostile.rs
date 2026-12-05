@@ -511,9 +511,9 @@ fn invalid_utf8_and_odd_line_endings() {
     assert!(has(&staged, "mixed.py", 3, "INJ-005"));
 }
 
-/// UTF-16 has NUL bytes, so it is treated as binary and skipped: no crash, but also no findings.
+/// UTF-16 with a BOM is decoded, so secrets and `eval` in it are found on the right lines.
 #[test]
-fn utf16_files_are_skipped_as_binary() {
+fn utf16_files_are_decoded_and_scanned() {
     let dir = tmp("utf16");
     let utf16 = |be: bool| {
         let mut b: Vec<u8> = if be {
@@ -531,17 +531,30 @@ fn utf16_files_are_skipped_as_binary() {
     };
     std::fs::write(dir.join("le.py"), utf16(false)).unwrap();
     std::fs::write(dir.join("be.py"), utf16(true)).unwrap();
-    assert_eq!(json(&dir, &["scan"]), Vec::<Value>::new());
+    let found = json(&dir, &["scan"]);
+    for file in ["le.py", "be.py"] {
+        assert!(has(&found, file, 2, "INJ-005"), "{file}: {found:?}");
+        assert_eq!(
+            found.iter().filter(|f| f["file"] == file).count(),
+            2,
+            "{found:?}"
+        );
+    }
 }
 
-/// One NUL byte in the first 8 KiB marks a file as binary. JavaScript allows a raw NUL in a
-/// comment, so a PR author can hide a whole source file from the scan.
+/// JavaScript allows a raw NUL in a comment; one NUL must not mark a source file as binary and
+/// hide it from the scan. The NUL itself must not reach the text report raw.
 #[test]
-#[ignore = "known issue: a NUL byte in the first 8 KiB hides a text file (binary heuristic)"]
 fn nul_byte_in_a_comment_does_not_hide_the_file() {
     let dir = tmp("nul");
-    std::fs::write(dir.join("a.js"), format!("// \0\n{}", secret_line())).unwrap();
-    assert_eq!(json(&dir, &["scan"]).len(), 1);
+    std::fs::write(
+        dir.join("a.js"),
+        format!("// \0\n{}eval(x) // \0\n", secret_line()),
+    )
+    .unwrap();
+    assert_eq!(json(&dir, &["scan"]).len(), 2);
+    let text = dewtrap(&dir, &["scan"]).stdout;
+    assert!(!text.contains(&0), "{}", String::from_utf8_lossy(&text));
 }
 
 // ---------------------------------------------------------------------------------------------
