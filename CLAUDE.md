@@ -4,6 +4,10 @@
 
 What AGENTS.md does not cover: how to check work, how this repo uses git and GitHub, and the traps that already cost a retry. Mistakes and their causes are in `docs/claude/lessons.md` (imported below); add an entry when something has to be redone.
 
+## Writing code
+
+- Before writing or reviewing Rust here, read `docs/claude/coding-lessons.md` (style, errors, git, tests and security rules this project learned). Errors read `cannot <action> <path or ref>: <reason>`; `main` adds `dewtrap: error:` and exits 2.
+
 ## Check your work
 
 - Everything, before a commit: `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test --locked && cargo run --release -- scan . --fail-on P2`
