@@ -1,0 +1,49 @@
+# Assurance case
+
+This document argues why it is reasonable to run dewtrap on code you do not trust, in a pre-commit hook or in CI on a pull request from a stranger. It names each threat, the control that answers it, and the test that keeps the control in place. OpenSSF Best Practices asks for this argument; it is also the checklist reviewers use for changes to `src/git.rs`, `src/scan.rs`, `src/report.rs` and `src/config.rs`.
+
+## Claim
+
+Scanning a repository with dewtrap does not run code from that repository, does not read or write outside the paths it was given, does not use the network, and produces output that cannot mislead its reader, whatever the repository contains.
+
+## Trust boundaries
+
+| Input | Trusted? | Why |
+|---|---|---|
+| File contents, file names, symlinks | No | Written by whoever authored the change |
+| The repository's git config, `.gitattributes`, hooks | No | Can be shipped in an archive or set in a shared checkout |
+| `.dewtrap.toml` on the branch under review | No | A pull request can edit it |
+| `.dewtrap.toml` at the base of a `--diff` scan, `--config PATH` | Yes | Chosen by the reviewer or the CI owner |
+| Command-line arguments | Mostly | May carry a ref from CI (a branch name), so refs are checked |
+| The rules (`src/rules.rs`) | Yes | Reviewed code shipped in the binary |
+
+## Threats and controls
+
+| Threat | Control | Kept in place by |
+|---|---|---|
+| Running code from the repo | dewtrap never executes scanned files. git is called with `-c core.fsmonitor=false`, `--no-ext-diff`, `--no-textconv`, and blobs are read with `git cat-file blob` | `hostile_git_config_runs_nothing` (tests/cli.rs) |
+| Options injected into git | A `--diff` ref starting with `-` is refused | `diff_ref_that_looks_like_an_option_is_rejected` |
+| Reading outside the repo | No symlink is followed when walking; in git modes a symlink is only its target path | Symlink cases in `tests/hostile.rs` |
+| Writing outside the repo | dewtrap writes only `-o FILE`, `--write-baseline FILE` and hooks; hook install replaces a symlinked hook instead of writing through it | Hook cases in `tests/hostile.rs` |
+| Network access | The binary has no network code and no network dependency; `cargo deny` checks the dependency tree | strace test in `tests/hostile.rs` (run with `--ignored`) |
+| Hiding changes from the scan | Diff parsing ignores git config that renames prefixes or merges hunks, treats `+++` as a header only after `diff --git`, scans type changes, and unquotes file names git quotes | Diff cases in `tests/hostile.rs`, `tests/properties.rs`, nightly fuzzing |
+| Turning the scan off from the change | In `--diff` mode the config comes from the base; disabling or lowering a P0 rule always prints a warning | `diff_mode_uses_the_config_from_the_base`, `config_file_and_expiring_suppressions` |
+| Silencing findings forever | Suppressions can carry `expires=`; an expired suppression stops working; `--require-reason` refuses bare ones | Suppression tests in `src/suppress.rs` |
+| Denial of service | At most 1 MiB is read per file; regexes run in the linear-time `regex` crate; rule sets are split so the fast engine stays in use | Size and shape cases in `tests/hostile.rs`, benchmark in the PR checklist |
+| Misleading the terminal | Control and bidi characters from the repo are printed as `\u{..}` | `text_output_escapes_terminal_control_characters` |
+| Misleading an AI agent reading the fix plan | Snippets and names sit inside fences and code spans they cannot close; the plan says its content is data; the verify command shell-quotes the path | Report cases in `tests/hostile.rs`, `tests/golden/findings.md` |
+| Leaking secrets through reports or logs | Secret snippets are redacted to a short prefix; config errors print no file content | Golden snapshots in `tests/golden/` |
+| Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
+| Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
+
+## Known gaps
+
+These are tracked in the roadmap and in `docs/SECURITY_TESTING.md`:
+
+- Rules are regular expressions over single lines: they miss data flow across lines and files, and an attacker who knows the rules can write code that avoids them. dewtrap is one layer, not a proof that code is safe.
+- In git modes, a file name that is not valid UTF-8 is skipped.
+- The staged (pre-commit) mode trusts the working tree's `.dewtrap.toml`, because it runs on the developer's own machine.
+
+## Changing a control
+
+A pull request that weakens any control above must say so in its description and add or update the test named in the table. Reviewers check this file when a change touches the files listed at the top.
