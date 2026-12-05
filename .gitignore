@@ -1,1 +1,7 @@
 target/
+
+# Local Claude Code workspace for this repo (skills, path rules, settings). Not shared.
+.claude/*
+# Except the subagents the plugin ships (see .claude-plugin/marketplace.json).
+!.claude/agents/
+CLAUDE.local.md
