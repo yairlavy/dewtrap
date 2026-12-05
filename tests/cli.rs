@@ -321,6 +321,23 @@ fn diff_ref_that_looks_like_an_option_is_rejected() {
 }
 
 #[test]
+fn git_errors_cannot_carry_terminal_escapes() {
+    let dir = repo("diff-escape");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    // git echoes the unknown ref back in its error message.
+    let out = dewtrap(&dir, &["scan", "--diff", "\u{1b}]0;pwned\u{7}main"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("dewtrap: error:"), "{stderr}");
+    assert!(
+        !stderr.contains('\u{1b}') && !stderr.contains('\u{7}'),
+        "{stderr:?}"
+    );
+}
+
+#[test]
 fn color_follows_flag_env_and_output_file() {
     let dir = repo("color");
     std::fs::write(dir.join("app.py"), "eval(x)\n").unwrap();

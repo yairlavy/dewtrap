@@ -12,7 +12,7 @@ First public release: a fast, fully local security and code-quality scanner for 
   - Secrets include database URLs with passwords, Stripe, Google and Slack webhook keys, secrets in env-style names, and secrets in public frontend env vars.
   - Config files (YAML, JSON, TOML, HCL, `.env`) get their own scope, with rules for Dockerfile, Kubernetes, Compose and Terraform, MCP servers (unpinned `npx -y`, shell servers, `enableAllProjectMcpServers`), installs from URLs and registries with TLS turned off.
 - **Diff-aware scanning**: `dewtrap scan` for a whole tree (honoring `.gitignore` and `.dewtrapignore`), `--staged` for the next commit and `--diff REF` for a branch, both reporting only added lines. Files are scanned in parallel, each only by the rules for its kind.
-- **Reports**: compiler-style terminal output with a caret under each match and a per-severity summary (`--color auto|always|never`, honoring `NO_COLOR` and `CLICOLOR_FORCE`; files written with `-o` are never colored), JSON (`schema_version: 1`), SARIF 2.1.0 with stable fingerprints and GitHub `security-severity`, and a Markdown fix plan to hand to an AI coding agent. Exit codes: 0 clean, 1 findings at or above `--fail-on`, 2 tool error.
+- **Reports**: compiler-style terminal output with a caret under each match and a per-severity summary (`--color auto|always|never`, honoring `NO_COLOR` and `CLICOLOR_FORCE`; files written with `-o` are never colored), JSON (`schema_version: 1`), SARIF 2.1.0 with stable fingerprints and GitHub `security-severity`, and a Markdown fix plan to hand to an AI coding agent. Exit codes: 0 clean, 1 findings at or above `--fail-on`, 2 tool error, reported on stderr as `dewtrap: error: cannot <action> <path or ref>: <reason>`.
 - **Configuration**: `.dewtrap.toml` to disable rules or families, override severities, exclude paths and set `fail_on`, with a warning when a P0 rule is turned off; `--config` and `--no-config`.
 - **Suppressions and baselines**: inline `dewtrap:ignore RULE-ID` with `reason="..."` and `expires=YYYY-MM-DD` (an expired suppression stops hiding the finding), `--require-reason`, and a baseline file (`--write-baseline`, `--baseline`) for adopting dewtrap in an existing repo.
 - **Git hooks**: `dewtrap hook install` (pre-commit, plus pre-push with `--pre-push`) and a `.pre-commit-hooks.yaml` for the pre-commit framework.
@@ -35,6 +35,6 @@ dewtrap treats everything in a scanned repository as hostile. Hardening done bef
   - file names with spaces or characters git quotes, submodule changes, or a symlink replaced by a file.
 - Huge or sparse files are no longer read whole before the 1 MiB cap is checked, and corrupt hunk numbers no longer overflow in diff parsing.
 - `hook install` no longer writes through a symlinked hook.
-- Paths and snippets cannot send terminal escape sequences into the text report, file names cannot inject Markdown into the fix plan, and the fix plan's verify command shell-quotes the path.
+- Paths, snippets and git error messages cannot send terminal escape sequences into the output, file names cannot inject Markdown into the fix plan, and the fix plan's verify command shell-quotes the path.
 
 [Unreleased]: https://github.com/yairlavy/dewtrap/commits/main

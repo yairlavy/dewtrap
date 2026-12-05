@@ -27,7 +27,8 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let why = match stderr.trim() {
             "" => out.status.to_string(),
-            s => s.to_string(),
+            // git echoes ref and path names from the scanned repo: no terminal escapes from them.
+            s => printable(s),
         };
         bail!("git {} failed: {why}", args.first().unwrap_or(&""));
     }
@@ -39,6 +40,10 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 fn checked_ref(base: &str) -> Result<&str> {
     if base.starts_with('-') {
         bail!("invalid ref {base:?}: looks like an option, not a git ref");
+    }
+    // git never accepts control characters in a ref; refusing them keeps escapes out of error messages.
+    if base.chars().any(char::is_control) {
+        bail!("invalid ref {base:?}: contains control characters");
     }
     Ok(base)
 }
