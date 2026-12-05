@@ -22,9 +22,7 @@ cargo test --test hostile -- --ignored    # plus the strace check and the known 
 | Hooks | `core.hooksPath` relative, containing a space, and not yet created, installed from a subdirectory; an existing hook; a dangling or live symlink as the hook | The hook lands where git looks. Existing hooks are refused without `--force`. A symlink is replaced, never written through |
 | Network | Scans run under `strace -f -e trace=network` (Linux, ignored by default) | No socket other than AF_UNIX |
 
-Known issues are kept as `#[ignore = "known issue: ..."]` tests so that they stay visible:
-
-- A file name containing a newline is written raw into the Markdown fix plan, outside any fence. This can inject headings or instructions into a plan meant for an AI agent.
+Known issues are kept as `#[ignore = "known issue: ..."]` tests so that they stay visible. There are none right now: the Markdown fix-plan injection through file names was fixed in #18, and the NUL-byte and UTF-16 issues by the encoding change.
 
 Also known and not covered by a failing test:
 
