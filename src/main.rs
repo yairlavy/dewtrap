@@ -1,3 +1,6 @@
+//! The `dewtrap` command line: parses arguments, walks files, prints reports and maps errors to
+//! exit codes (0 clean, 1 findings at or above `--fail-on`, 2 tool error).
+
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use dewtrap::config::Config;
@@ -116,7 +119,7 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        Command::Scan(args) => scan_cmd(args),
+        Command::Scan(args) => scan_cmd(&args),
         Command::Rules => {
             for r in RULES {
                 println!("{:<9} {:?}  {}", r.id, r.severity, r.message);
@@ -125,7 +128,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Explain { rule_id } => {
             let Some(r) = RULES.iter().find(|r| r.id.eq_ignore_ascii_case(&rule_id)) else {
-                bail!("unknown rule {rule_id}; run `dewtrap rules`");
+                bail!("cannot explain {rule_id}: no such rule; `dewtrap rules` lists them");
             };
             println!(
                 "{} ({:?}) {}\n\nWhy: {}\nFix: {}",
@@ -186,12 +189,12 @@ fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<C
     Ok(config)
 }
 
-fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
+fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
     let (sources, config) = if args.staged || args.diff.is_some() {
         let root = git::root()?;
         let config = match &args.diff {
-            Some(base) => load_base_config(&args, &root, base)?,
-            None => load_config(&args, &root)?,
+            Some(base) => load_base_config(args, &root, base)?,
+            None => load_config(args, &root)?,
         };
         let ignore = ignore_file(&root);
         let target = match &args.diff {
@@ -207,7 +210,7 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
         (sources, config)
     } else {
         let start = args.paths.first().map_or(Path::new("."), PathBuf::as_path);
-        let config = load_config(&args, start)?;
+        let config = load_config(args, start)?;
         (walk(&args.paths, config.clone()), config)
     };
 
@@ -228,7 +231,7 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
         fps.sort_unstable();
         fps.dedup();
         std::fs::write(path, fps.join("\n") + "\n")
-            .with_context(|| format!("writing {}", path.display()))?;
+            .with_context(|| format!("cannot write baseline {}", path.display()))?;
         eprintln!(
             "dewtrap: wrote {} fingerprints to {}",
             fps.len(),
@@ -237,8 +240,8 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(path) = &args.baseline {
-        let known =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let known = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read baseline {}", path.display()))?;
         let known: HashSet<&str> = known.lines().map(str::trim).collect();
         findings.retain(|f| !known.contains(f.fingerprint.as_str()));
     }
@@ -251,7 +254,8 @@ fn scan_cmd(args: ScanArgs) -> Result<ExitCode> {
     };
     match &args.output {
         Some(path) => {
-            std::fs::write(path, out).with_context(|| format!("writing {}", path.display()))?;
+            std::fs::write(path, out)
+                .with_context(|| format!("cannot write report {}", path.display()))?;
             eprintln!("{}", report::summary(&findings));
         }
         None => print!("{out}"),
@@ -290,6 +294,7 @@ fn ignore_file(root: &Path) -> Gitignore {
 /// Walks paths honoring .gitignore, .dewtrapignore and the config's excludes. Hidden files are
 /// scanned (.github, .cursor rules), `.git` is not, and symlinks are never followed.
 fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
+    use rayon::prelude::*;
     // Excludes are relative to the config's directory, so match them against absolute paths.
     let cwd = std::env::current_dir()
         .and_then(|d| d.canonicalize())
@@ -319,9 +324,8 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
         .build()
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(|e| e.into_path())
+        .map(ignore::DirEntry::into_path)
         .collect();
-    use rayon::prelude::*;
     files
         .par_iter()
         .filter_map(|p| {
@@ -338,12 +342,13 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
 fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--git-path", "hooks"])
-        .output()?;
+        .output()
+        .context("cannot install hooks: cannot run git")?;
     if !out.status.success() {
-        bail!("not inside a git repository");
+        bail!("cannot install hooks: not inside a git repository");
     }
     let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut hooks = vec![(
         "pre-commit",
         "#!/bin/sh\n# installed by dewtrap\nexec dewtrap scan --staged\n",
@@ -362,17 +367,19 @@ fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
         if path.symlink_metadata().is_ok() {
             if !force {
                 bail!(
-                    "{} exists; rerun with --force to replace it",
+                    "cannot install {}: it exists; rerun with --force to replace it",
                     path.display()
                 );
             }
-            std::fs::remove_file(&path)?;
+            std::fs::remove_file(&path)
+                .with_context(|| format!("cannot replace {}", path.display()))?;
         }
-        std::fs::write(&path, body)?;
+        std::fs::write(&path, body).with_context(|| format!("cannot write {}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .with_context(|| format!("cannot make {} executable", path.display()))?;
         }
         eprintln!("dewtrap: installed {}", path.display());
     }

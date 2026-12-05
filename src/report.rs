@@ -120,6 +120,7 @@ pub(crate) fn printable(s: &str) -> String {
         .collect()
 }
 
+/// The one-line count that ends every text report; printed to stderr when the report goes to a file.
 pub fn summary(findings: &[Finding]) -> String {
     let count = |sev| findings.iter().filter(|f| f.severity == sev).count();
     format!(
@@ -142,9 +143,10 @@ pub fn json(findings: &[Finding], config_warnings: &[String]) -> String {
         "config_warnings": config_warnings,
         "findings": findings
     });
-    serde_json::to_string_pretty(&v).expect("findings serialize")
+    format!("{v:#}") // pretty-printed, like to_string_pretty, but a Value cannot fail to print
 }
 
+/// SARIF 2.1.0 for GitHub code scanning and other tools: every rule, then every finding.
 pub fn sarif(findings: &[Finding]) -> String {
     let level = |s: Severity| match s {
         Severity::P0 | Severity::P1 => "error",
@@ -222,7 +224,7 @@ pub fn sarif(findings: &[Finding]) -> String {
             "results": results
         }]
     });
-    serde_json::to_string_pretty(&v).expect("sarif serializes")
+    format!("{v:#}")
 }
 
 /// A fix plan meant to be pasted into an AI coding agent. Code from the scanned repo is data, not

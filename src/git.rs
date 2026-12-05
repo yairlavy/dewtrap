@@ -1,10 +1,12 @@
 //! Git integration: which files changed, which lines were added, and their staged or committed content.
 
+use crate::report::printable;
 use crate::scan::{self, Source};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Which change to scan.
 pub enum Target {
     /// What `git commit` would record: the index.
     Staged,
@@ -20,13 +22,14 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .args(args)
         .current_dir(root)
         .output()
-        .context("running git")?;
+        .context("cannot run git")?;
     if !out.status.success() {
-        bail!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let why = match stderr.trim() {
+            "" => out.status.to_string(),
+            s => s.to_string(),
+        };
+        bail!("git {} failed: {why}", args.first().unwrap_or(&""));
     }
     Ok(out.stdout)
 }
@@ -35,25 +38,40 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 /// (`--diff=--output=FILE` made `git diff` write a file).
 fn checked_ref(base: &str) -> Result<&str> {
     if base.starts_with('-') {
-        bail!("--diff {base:?}: looks like an option, not a git ref");
+        bail!("invalid ref {base:?}: looks like an option, not a git ref");
     }
     Ok(base)
 }
 
 /// `path` as committed where HEAD forked from `base`, or `None` if it did not exist there.
+///
+/// # Errors
+///
+/// `base` looks like an option, or git cannot find a merge base with it.
 pub fn file_at_fork(root: &Path, base: &str, path: &str) -> Result<Option<Vec<u8>>> {
-    let fork = git(root, &["merge-base", checked_ref(base)?, "HEAD"])?;
+    let fork = git(root, &["merge-base", checked_ref(base)?, "HEAD"])
+        .with_context(|| format!("cannot find where HEAD forked from {base}"))?;
     let spec = format!("{}:{path}", String::from_utf8_lossy(&fork).trim());
     // merge-base succeeded, so the only way cat-file fails is that the file is not in that tree.
     Ok(git(root, &["cat-file", "blob", &spec]).ok())
 }
 
+/// The top directory of the repository holding the working directory.
+///
+/// # Errors
+///
+/// git is missing, or the working directory is not inside a repository.
 pub fn root() -> Result<PathBuf> {
-    let out = git(Path::new("."), &["rev-parse", "--show-toplevel"])?;
+    let out = git(Path::new("."), &["rev-parse", "--show-toplevel"])
+        .context("cannot find the git repository")?;
     Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
 }
 
 /// Changed files with their added line ranges and the content that will be committed or pushed.
+///
+/// # Errors
+///
+/// The ref looks like an option, or git cannot diff or read a changed file.
 pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Result<Vec<Source>> {
     let range;
     let mut args = vec![
@@ -80,7 +98,11 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
             args.push(&range);
         }
     }
-    let diff = String::from_utf8_lossy(&git(root, &args)?).into_owned();
+    let diff = git(root, &args).with_context(|| match target {
+        Target::Staged => "cannot diff the staged changes".to_string(),
+        Target::Since(base) => format!("cannot diff HEAD against {base}"),
+    })?;
+    let diff = String::from_utf8_lossy(&diff).into_owned();
     let mut out = Vec::new();
     for (path, added) in parse_diff(&diff) {
         if !keep(&path) {
@@ -91,7 +113,8 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
             Target::Since(_) => format!("HEAD:{path}"),
         };
         // cat-file is plumbing: raw blob bytes, never a textconv filter.
-        let bytes = git(root, &["cat-file", "blob", &spec])?;
+        let bytes = git(root, &["cat-file", "blob", &spec])
+            .with_context(|| format!("cannot read {} from git", printable(&spec)))?;
         out.extend(scan::from_bytes(path, &bytes, Some(added)));
     }
     Ok(out)

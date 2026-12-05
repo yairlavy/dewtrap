@@ -4,6 +4,11 @@
 //!     DEWTRAP_BLESS=1 cargo test --test report
 //!
 //! Also validates the SARIF against the official SARIF 2.1.0 schema vendored in tests/schema/.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a failed unwrap is a failed test"
+)]
 
 use dewtrap::report;
 use dewtrap::scan::{Engine, Finding, Source};
