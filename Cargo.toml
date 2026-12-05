@@ -4,11 +4,41 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
-description = "Fast, fully local code scanner for AI-era codebases"
+description = "Fast, fully local security and code-quality scanner for AI-era codebases"
 repository = "https://github.com/yairlavy/dewtrap"
+homepage = "https://github.com/yairlavy/dewtrap"
+documentation = "https://github.com/yairlavy/dewtrap#readme"
 readme = "README.md"
 keywords = ["security", "sast", "linter", "llm", "static-analysis"]
 categories = ["command-line-utilities", "development-tools"]
+# The crate ships the code, its tests and the licenses. Repo tooling, plugins, the Action,
+# installers and docs live on GitHub only; tests/plugins.rs reads those, so it stays out too.
+exclude = [
+    ".agents/",
+    ".claude/",
+    ".claude-plugin/",
+    ".codex-plugin/",
+    ".github/",
+    ".dewtrapignore",
+    ".pre-commit-hooks.yaml",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "GEMINI.md",
+    "GOVERNANCE.md",
+    "ROADMAP.md",
+    "action.yml",
+    "commands/",
+    "deny.toml",
+    "docs/",
+    "fuzz/",
+    "gemini-extension.json",
+    "install.ps1",
+    "install.sh",
+    "skills/",
+    "tests/plugins.rs",
+]
 
 [dependencies]
 anyhow = "1"
