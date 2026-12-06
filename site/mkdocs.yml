@@ -1,0 +1,64 @@
+# Documentation site, published to GitHub Pages by .github/workflows/docs.yml.
+# Build locally from the repo root:
+#   cargo run --example rule_docs -- site/docs/rules
+#   pip install --require-hashes -r site/requirements.txt
+#   mkdocs build --strict -f site/mkdocs.yml
+site_name: dewtrap
+site_description: Fast, fully local security and code-quality scanner for AI-era codebases
+site_url: https://yairlavy.github.io/dewtrap/
+repo_url: https://github.com/yairlavy/dewtrap
+repo_name: yairlavy/dewtrap
+edit_uri: edit/main/site/docs/
+copyright: MIT OR Apache-2.0
+docs_dir: docs
+site_dir: _build
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - navigation.instant
+    - navigation.sections
+    - navigation.top
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Usage: usage.md
+  - Rules:
+      - By family: rules/index.md
+      - All rules: rules/all.md
+  - Integrations: integrations.md
+  - Security model: security.md
+  - Contributing: contributing.md
+
+# Rule pages are linked from the two rule tables, not listed one by one in the sidebar.
+not_in_nav: |
+  /rules/*-*.md
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
