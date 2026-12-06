@@ -43,6 +43,9 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | Commits under review add a `.dewtrap.toml` that turns off the rules for `--history base..HEAD` | For a range, the config is read from the base | `history_range_uses_the_config_from_the_base` |
 | A file name or message injects a GitHub workflow command (`::add-mask::`, `::set-env`, `::stop-commands::`) or extra properties | `%`, CR and LF escaped per GitHub's rules (and `:` `,` in properties); every other control, bidi and line-separator character printed as `\u{..}` | `file_name_cannot_inject_workflow_commands` |
 | A huge history exhausts memory | `git log -p` is streamed, removed lines are dropped, each file's buffer is capped at 16 MiB | Measured on Express (6,186 commits, 2.5 s) |
+| A pull request hides a committed secret or allowlists its own leak | gitleaks scans the PR's commits with the base branch's `.gitleaks.toml`; main gets a full-history scan | `security.yml` job `gitleaks` |
+| A workflow or the Action is exploitable (template injection, persisted credentials, excessive permissions) | zizmor 1.33.1 (pinned) fails CI on findings; CodeQL analyzes `actions` and `rust` | `security.yml` jobs `zizmor`, `codeql` |
+| Release channels are hijacked through a long-lived token | PyPI and crates.io publish through OIDC Trusted Publishing scoped to `release.yml` and the `pypi` / `crates-io` environments; ghcr uses the job token; the image digest and PyPI files are attested | `release.yml` jobs `docker`, `pypi`, `crates-io` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
