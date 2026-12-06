@@ -42,9 +42,14 @@ pub fn text(findings: &[Finding], color: bool) -> String {
             paint(BOLD, f.rule_id),
             paint(BOLD, f.message)
         );
+        let commit = f
+            .commit
+            .as_ref()
+            .map(|c| format!(" (commit {c})"))
+            .unwrap_or_default();
         let _ = writeln!(
             s,
-            "{pad}{} {}:{}:{}",
+            "{pad}{} {}:{}:{}{commit}",
             paint(DIM, "-->"),
             printable(&f.file),
             f.line,
@@ -104,14 +109,17 @@ pub fn text(findings: &[Finding], color: bool) -> String {
     s
 }
 
-/// Scanned text goes to a terminal: escape control and bidi characters so a file cannot
-/// clear the screen, hide lines or reorder what the user reads.
+/// Scanned text goes to a terminal: escape control, bidi and line-separator characters so a file
+/// cannot clear the screen, hide lines or reorder what the user reads.
 pub(crate) fn printable(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\t' => c.to_string(),
             c if c.is_control()
-                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
+                || matches!(
+                    c,
+                    '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}'
+                ) =>
             {
                 format!("\\u{{{:x}}}", c as u32)
             }
@@ -200,7 +208,7 @@ pub fn sarif(findings: &[Finding]) -> String {
     let results: Vec<_> = findings
         .iter()
         .map(|f| {
-            json!({
+            let mut result = json!({
                 "ruleId": f.rule_id,
                 "level": level(f.severity),
                 "message": { "text": format!("{} Fix: {}", f.message, f.fix) },
@@ -209,7 +217,11 @@ pub fn sarif(findings: &[Finding]) -> String {
                     "region": { "startLine": f.line, "startColumn": f.column }
                 }}],
                 "partialFingerprints": { "dewtrap/v1": f.fingerprint }
-            })
+            });
+            if let Some(c) = &f.commit {
+                result["properties"] = json!({ "commit": c });
+            }
+            result
         })
         .collect();
     let v = json!({
@@ -226,6 +238,51 @@ pub fn sarif(findings: &[Finding]) -> String {
         }]
     });
     format!("{v:#}")
+}
+
+/// GitHub Actions workflow commands, one line per finding, which the runner turns into annotations
+/// on the pull request. Paths come from the scanned repo, so every value is escaped: a name with a
+/// newline must not start a second command (`::add-mask::`, `::stop-commands::`) on its own line.
+pub fn github(findings: &[Finding]) -> String {
+    let mut s = String::new();
+    for f in findings {
+        let level = match f.severity {
+            Severity::P0 | Severity::P1 => "error",
+            Severity::P2 => "warning",
+            Severity::P3 => "notice",
+        };
+        let message = match &f.commit {
+            Some(c) => format!("{} (commit {c})", f.message),
+            None => f.message.to_string(),
+        };
+        let _ = writeln!(
+            s,
+            "::{level} file={},line={},col={},title={}::{}",
+            workflow_escape(&f.file, true),
+            f.line,
+            f.column,
+            workflow_escape(f.rule_id, true),
+            workflow_escape(&message, false)
+        );
+    }
+    s
+}
+
+/// GitHub's escaping for workflow commands (`%`, CR, LF; also `:` and `,` in a property), then
+/// [`printable`] for every other control character, which the runner would pass through raw.
+fn workflow_escape(s: &str, property: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            ':' if property => out.push_str("%3A"),
+            ',' if property => out.push_str("%2C"),
+            c => out.push_str(&printable(c.encode_utf8(&mut [0; 4]))),
+        }
+    }
+    out
 }
 
 /// A fix plan meant to be pasted into an AI coding agent. Code from the scanned repo is data, not
@@ -348,6 +405,36 @@ mod tests {
         assert!(!stripped.contains('\u{1b}'), "{stripped:?}");
         assert!(stripped.contains("a\\u{1b}[2J.py") && stripped.contains("# \\u{1b}]0;owned"));
         assert_eq!(stripped, text(&found, false));
+    }
+
+    #[test]
+    fn workflow_escape_follows_github_and_drops_control_characters() {
+        assert_eq!(
+            workflow_escape("a%b\r\nc:d,e", true),
+            "a%25b%0D%0Ac%3Ad%2Ce"
+        );
+        assert_eq!(workflow_escape("a%b\r\nc:d,e", false), "a%25b%0D%0Ac:d,e");
+        assert_eq!(
+            workflow_escape("x\u{1b}]0;t\u{7}\u{85}\u{2028}\u{202e}", false),
+            "x\\u{1b}]0;t\\u{7}\\u{85}\\u{2028}\\u{202e}"
+        );
+        // No raw line break survives, so `::add-mask::` cannot start a line of its own.
+        let out = workflow_escape("a\n::add-mask::x\r::set-env name=A::b", true);
+        assert!(!out.contains(['\n', '\r']) && !out.contains("::"), "{out}");
+    }
+
+    #[test]
+    fn github_has_one_command_per_finding_and_commit_in_sarif() {
+        let mut found = findings();
+        found[0].commit = Some("abc".into());
+        assert_eq!(
+            github(&found),
+            "::error file=a.py,line=1,col=1,title=INJ-005::eval/exec on a non-literal (commit abc)\n"
+        );
+        let v: serde_json::Value = serde_json::from_str(&sarif(&found)).unwrap();
+        assert_eq!(v["runs"][0]["results"][0]["properties"]["commit"], "abc");
+        assert!(json(&found, &[]).contains("\"commit\": \"abc\""));
+        assert!(!json(&findings(), &[]).contains("commit"));
     }
 
     #[test]

@@ -32,6 +32,9 @@ pub struct Finding {
     pub fix: &'static str,
     /// Stable ID for baselines; see [`fingerprint`].
     pub fingerprint: String,
+    /// The commit that added the line, in `--history` mode only. Left out of JSON when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// The match inside `snippet` as (first char, char count), for the text report's caret.
     /// `None` when the snippet is redacted or the match lies past its end. Not serialized.
     #[serde(skip)]
@@ -157,6 +160,7 @@ impl Engine {
                     snippet: snippet(rule, line),
                     fix: rule.fix,
                     fingerprint: fingerprint(rule.id, &src.path, line),
+                    commit: None,
                     span: span(rule, line, m.start(), m.end()),
                     fixable: crate::fix::fix_line(rule.id, &src.text, line).is_some(),
                 });

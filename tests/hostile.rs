@@ -388,6 +388,148 @@ fn hostile_file_names_in_staged_and_diff_modes() {
     assert_eq!(files(&json(&dir, &["scan", "--diff", "main"])), want);
 }
 
+/// History mode parses `git log -p`: hostile names added in one commit and deleted in the next are
+/// still found, each under its own name, and none reaches the terminal raw.
+#[cfg(unix)]
+#[test]
+fn hostile_file_names_in_history() {
+    let (dir, _) = hostile_names_repo("names-history");
+    commit_all(&dir, "names");
+    for n in NAMES {
+        std::fs::remove_file(dir.join(n)).unwrap();
+    }
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = std::fs::remove_file(dir.join(std::ffi::OsStr::from_bytes(b"bad\xff.py")));
+    }
+    commit_all(&dir, "remove names");
+    let mut want: Vec<String> = NAMES.iter().map(ToString::to_string).collect();
+    want.sort();
+    // shortcut: the non-UTF-8 name is skipped in git modes (see git::parse_diff).
+    assert_eq!(files(&json(&dir, &["scan", "--history"])), want);
+    assert_eq!(files(&json(&dir, &["scan", "--history=main..HEAD"])), want);
+    let text = String::from_utf8(dewtrap(&dir, &["scan", "--history"]).stdout).unwrap();
+    assert!(
+        !text
+            .chars()
+            .any(|c| matches!(c, '\u{1b}' | '\u{7}' | '\u{202e}')),
+        "{text:?}"
+    );
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with(" --> ")).count(),
+        NAMES.len(),
+        "{text}"
+    );
+}
+
+/// Repo config and attributes that would hide lines from `git log -p`: no root-commit diff
+/// (log.showRoot), renamed prefixes, binary attributes. A UTF-16 file's patch is full of NULs, so
+/// its blob is decoded instead, as in the other modes.
+#[test]
+fn history_config_and_attributes_cannot_hide_added_lines() {
+    let dir = repo("history-config");
+    std::fs::write(
+        dir.join(".gitattributes"),
+        "a.py -diff\nb.py binary\nc.py diff=bin\n",
+    )
+    .unwrap();
+    for f in ["a.py", "b.py", "c.py", "d.py"] {
+        std::fs::write(dir.join(f), "eval(x)\n").unwrap();
+    }
+    let mut utf16 = vec![0xff, 0xfe];
+    for u in secret_line().encode_utf16() {
+        utf16.extend(u.to_le_bytes());
+    }
+    std::fs::write(dir.join("w.ps1"), &utf16).unwrap();
+    commit_all(&dir, "root");
+    for f in ["a.py", "b.py", "c.py", "d.py", "w.ps1"] {
+        std::fs::remove_file(dir.join(f)).unwrap();
+    }
+    commit_all(&dir, "remove");
+    for (key, value) in [
+        ("log.showRoot", "false"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.noprefix", "true"),
+        ("diff.bin.binary", "true"),
+        ("diff.renames", "copies"),
+        ("core.quotePath", "false"),
+        ("log.showSignature", "true"),
+    ] {
+        git(&dir, &["config", key, value]);
+    }
+    let found = json(&dir, &["scan", "--history"]);
+    assert_eq!(files(&found), ["a.py", "b.py", "c.py", "d.py", "w.ps1"]);
+    assert!(has(&found, "w.ps1", 1, "SEC-001"), "{found:?}");
+}
+
+/// The github format is read by the Actions runner, which runs any line that starts with `::`.
+/// A file name with a line break must not start a second command, and `,` or `:` in it must not
+/// add properties or end the property list.
+#[cfg(unix)]
+#[test]
+fn file_name_cannot_inject_workflow_commands() {
+    let dir = tmp("gh-name");
+    let names = [
+        "a\n::set-env name=PATH::evil\n.py",
+        "b\r::add-mask::secret.py",
+        "c\r\n::stop-commands::tok.py",
+        "d%0A::warning::pre-encoded.py",
+        "e,line=99,title=forged:x.py",
+        "f::error::g.py",
+        "h\u{1b}]0;t\u{7}\u{2028}\u{85}.py",
+    ];
+    let mut created = Vec::new();
+    for n in names {
+        // Skip names the file system refuses (macOS).
+        if std::fs::write(dir.join(n), "eval(x)\n").is_ok() {
+            created.push(n);
+        }
+    }
+    assert!(!created.is_empty());
+    let out = dewtrap(&dir, &["scan", "--format", "github"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    // One line per finding: nothing split a command, and every line is our annotation.
+    assert_eq!(
+        text.split(['\n', '\r']).filter(|l| !l.is_empty()).count(),
+        created.len(),
+        "{text:?}"
+    );
+    assert!(
+        !text.contains(['\u{1b}', '\u{7}', '\u{2028}', '\u{85}']),
+        "{text:?}"
+    );
+    let mut shown = Vec::new();
+    for line in text.lines() {
+        let rest = line.strip_prefix("::error ").expect(line);
+        // `:` is escaped in property values, so the first `::` ends the properties.
+        let (props, message) = rest.split_once("::").expect(line);
+        assert_eq!(message, "eval/exec on a non-literal", "{line}");
+        let keys: Vec<&str> = props
+            .split(',')
+            .map(|p| p.split('=').next().unwrap())
+            .collect();
+        assert_eq!(keys, ["file", "line", "col", "title"], "{line}");
+        let file = props
+            .split(',')
+            .next()
+            .unwrap()
+            .strip_prefix("file=")
+            .unwrap();
+        // GitHub's own unescaping gives the name back, control characters aside.
+        shown.push(
+            file.replace("%0D", "\r")
+                .replace("%0A", "\n")
+                .replace("%3A", ":")
+                .replace("%2C", ",")
+                .replace("%25", "%"),
+        );
+    }
+    // The last name's control characters show as `\u{..}`, not as themselves.
+    for n in created.iter().filter(|n| !n.starts_with('h')) {
+        assert!(shown.iter().any(|s| s == n), "{n:?} not in {shown:?}");
+    }
+}
+
 /// An added line `++ b/clean.py` prints as `+++ b/clean.py` in the diff and used to start a new
 /// file: the later hunks of the real file were matched against clean.py (or the scan aborted).
 #[test]

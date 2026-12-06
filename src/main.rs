@@ -42,7 +42,8 @@ enum Command {
 
 #[derive(clap::Args)]
 struct ScanArgs {
-    /// Files or directories (default: current directory). Ignored with --staged or --diff.
+    /// Files or directories (default: current directory). Ignored with --staged, --diff or
+    /// --history.
     paths: Vec<PathBuf>,
     /// Scan only what is staged for the next commit, and only the added lines.
     #[arg(long, conflicts_with = "diff")]
@@ -50,6 +51,17 @@ struct ScanArgs {
     /// Scan only lines added on HEAD since it forked from REF (e.g. origin/main).
     #[arg(long, value_name = "REF")]
     diff: Option<String>,
+    /// Scan the lines every commit added, deleted later or not: all commits reachable from HEAD,
+    /// or REVSPEC (e.g. origin/main..HEAD; write --history=REVSPEC before paths). Each finding
+    /// names its commit.
+    #[arg(
+        long,
+        value_name = "REVSPEC",
+        num_args = 0..=1,
+        default_missing_value = "HEAD",
+        conflicts_with_all = ["staged", "diff"]
+    )]
+    history: Option<String>,
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
     /// Write the report here instead of stdout.
@@ -97,6 +109,8 @@ enum Format {
     Json,
     Sarif,
     Md,
+    /// GitHub Actions workflow commands: annotations on the pull request.
+    Github,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -201,12 +215,15 @@ fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<C
 }
 
 fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
-    if args.fix.is_some() && (args.staged || args.diff.is_some()) {
+    if args.fix.is_some() && (args.staged || args.diff.is_some() || args.history.is_some()) {
         bail!(
-            "cannot fix with --staged or --diff: fixes are written to the working tree; run `dewtrap scan --fix` without them"
+            "cannot fix with --staged, --diff or --history: fixes are written to the working tree; run `dewtrap scan --fix` without them"
         );
     }
-    let (sources, config) = if args.staged || args.diff.is_some() {
+    let engine = Engine::new().require_reason(args.require_reason);
+    let (mut findings, config) = if let Some(spec) = &args.history {
+        history(args, &engine, spec)?
+    } else if args.staged || args.diff.is_some() {
         let root = git::root()?;
         let config = match &args.diff {
             Some(base) => load_base_config(args, &root, base)?,
@@ -223,15 +240,12 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
                     .as_ref()
                     .is_some_and(|c| c.excluded(&root.join(p), false))
         })?;
-        (sources, config)
+        (engine.scan_all(&sources), config)
     } else {
         let start = args.paths.first().map_or(Path::new("."), PathBuf::as_path);
         let config = load_config(args, start)?;
-        (walk(&args.paths, config.clone()), config)
+        (engine.scan_all(&walk(&args.paths, config.clone())), config)
     };
-
-    let engine = Engine::new().require_reason(args.require_reason);
-    let mut findings = engine.scan_all(&sources);
     let warnings = config.as_ref().map(Config::warnings).unwrap_or_default();
     if let Some(c) = &config {
         c.apply(&mut findings);
@@ -288,6 +302,7 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         Format::Json => report::json(&findings, &warnings),
         Format::Sarif => report::sarif(&findings),
         Format::Md => report::markdown(&findings),
+        Format::Github => report::github(&findings),
     });
     match &args.output {
         Some(path) => {
@@ -302,6 +317,37 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Findings on the lines each commit in `spec` added, newest commit first. For a range
+/// (`base..HEAD`) the config comes from the base, as in --diff: the commits under review must not
+/// turn off the rules that scan them. A single rev uses the working tree's config, as --staged does.
+fn history(args: &ScanArgs, engine: &Engine, spec: &str) -> Result<(Vec<Finding>, Option<Config>)> {
+    let root = git::root()?;
+    let config = match spec.split_once("..") {
+        Some((base, _)) if !base.is_empty() => load_base_config(args, &root, base)?,
+        _ => load_config(args, &root)?,
+    };
+    let ignore = ignore_file(&root);
+    let mut findings = Vec::new();
+    // Each commit's sources are scanned at once and dropped, so only findings pile up.
+    git::history(
+        &root,
+        spec,
+        |p| {
+            !ignore.matched_path_or_any_parents(p, false).is_ignore()
+                && !config
+                    .as_ref()
+                    .is_some_and(|c| c.excluded(&root.join(p), false))
+        },
+        |commit, sources| {
+            findings.extend(engine.scan_all(&sources).into_iter().map(|mut f| {
+                f.commit = Some(commit.to_string());
+                f
+            }));
+        },
+    )?;
+    Ok((findings, config))
 }
 
 /// See <https://no-color.org> and <https://bixense.com/clicolors/>; NO_COLOR wins over CLICOLOR_FORCE.

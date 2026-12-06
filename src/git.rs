@@ -1,10 +1,11 @@
 //! Git integration: which files changed, which lines were added, and their staged or committed content.
 
 use crate::report::printable;
-use crate::scan::{self, Source};
+use crate::scan::{self, MAX_FILE_BYTES, Source};
 use anyhow::{Context, Result, bail};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// Which change to scan.
 pub enum Target {
@@ -14,25 +15,33 @@ pub enum Target {
     Since(String),
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+/// Every git command dewtrap runs on a scanned repo starts here.
+fn command(root: &Path, args: &[&str]) -> Command {
     // The scanned repo is untrusted: its local config must not make git run commands for us.
     // quotePath=true keeps headers ASCII: non-ASCII names arrive octal-escaped and parse_diff unquotes them.
-    let out = Command::new("git")
-        .args(["-c", "core.quotePath=true", "-c", "core.fsmonitor=false"])
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotePath=true", "-c", "core.fsmonitor=false"])
         .args(args)
-        .current_dir(root)
-        .output()
-        .context("cannot run git")?;
+        .current_dir(root);
+    cmd
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = command(root, args).output().context("cannot run git")?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let why = match stderr.trim() {
-            "" => out.status.to_string(),
-            // git echoes ref and path names from the scanned repo: no terminal escapes from them.
-            s => printable(s),
-        };
-        bail!("git {} failed: {why}", args.first().unwrap_or(&""));
+        bail!("{}", failure(args, out.status, &out.stderr));
     }
     Ok(out.stdout)
+}
+
+fn failure(args: &[&str], status: std::process::ExitStatus, stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let why = match stderr.trim() {
+        "" => status.to_string(),
+        // git echoes ref and path names from the scanned repo: no terminal escapes from them.
+        s => printable(s),
+    };
+    format!("git {} failed: {why}", args.first().unwrap_or(&""))
 }
 
 /// A ref from the command line or CI, refused if git would read it as an option
@@ -72,6 +81,24 @@ pub fn root() -> Result<PathBuf> {
     Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
 }
 
+/// Diff settings a repo's config or .gitattributes could otherwise change.
+const PINNED: &[&str] = &[
+    "-U0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    // Config and .gitattributes must not change what parse_diff sees: a `binary` or `-diff`
+    // attribute hides a file's lines, diff.noprefix/mnemonicPrefix rename the `b/` prefix,
+    // diff.interHunkContext pulls unchanged lines into hunks, and a gitlink has no blob.
+    "--text",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--inter-hunk-context=0",
+    "--ignore-submodules=all",
+    // T: a symlink replaced by a regular file is new content too.
+    "--diff-filter=ACMRT",
+];
+
 /// Changed files with their added line ranges and the content that will be committed or pushed.
 ///
 /// # Errors
@@ -79,23 +106,8 @@ pub fn root() -> Result<PathBuf> {
 /// The ref looks like an option, or git cannot diff or read a changed file.
 pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Result<Vec<Source>> {
     let range;
-    let mut args = vec![
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        // Config and .gitattributes must not change what parse_diff sees: a `binary` or `-diff`
-        // attribute hides a file's lines, diff.noprefix/mnemonicPrefix rename the `b/` prefix,
-        // diff.interHunkContext pulls unchanged lines into hunks, and a gitlink has no blob.
-        "--text",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        "--inter-hunk-context=0",
-        "--ignore-submodules=all",
-        // T: a symlink replaced by a regular file is new content too.
-        "--diff-filter=ACMRT",
-    ];
+    let mut args = vec!["diff"];
+    args.extend(PINNED);
     match target {
         Target::Staged => args.push("--cached"),
         Target::Since(base) => {
@@ -123,6 +135,154 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
         out.extend(scan::from_bytes(path, &bytes, Some(added)));
     }
     Ok(out)
+}
+
+/// Most of one file's diff kept in memory in history mode: its added lines, plus slack for hunk
+/// headers. Past this the rest is dropped, and the rebuilt text is over `MAX_FILE_BYTES` anyway.
+const MAX_PATCH: usize = 16 * MAX_FILE_BYTES;
+
+/// The lines each commit reachable from `spec` added: `spec` is a rev or a range
+/// (`origin/main..HEAD`). `each` gets every commit's full SHA and its sources, newest first.
+/// Streams `git log -p`, so memory holds about one file's added lines, never the whole history.
+///
+/// shortcut: a single line is read whole, so one 50 MB minified line in history costs 50 MB for a
+/// moment; read with a cap if that bites.
+///
+/// # Errors
+///
+/// `spec` looks like an option, or git cannot read the history.
+pub fn history(
+    root: &Path,
+    spec: &str,
+    keep: impl Fn(&str) -> bool,
+    mut each: impl FnMut(&str, Vec<Source>),
+) -> Result<()> {
+    // Checked before it can reach an error message: it may carry terminal escapes.
+    let spec = checked_ref(spec)?;
+    let mut args = vec![
+        "log",
+        "-p",
+        // Commit messages never reach the output, so they cannot forge diff lines.
+        "--format=commit %H",
+        // log.showSignature runs the repo's gpg.program; log.showRoot=false hides the first commit.
+        "--no-show-signature",
+        "--root",
+        "--no-notes",
+        // A rename is a deletion plus the whole file, so a file moved out of an excluded
+        // directory is scanned at its new path. It also spares git the rename search.
+        "--no-renames",
+        // shortcut: merges show no diff, so lines only a merge's conflict resolution added are not
+        // scanned; parse `--cc` output if that matters.
+        "--diff-merges=off",
+    ];
+    args.extend(PINNED);
+    args.extend([spec, "--"]);
+    let mut child = command(root, &args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("cannot read the history of {spec}: cannot run git"))?;
+    // Drain stderr on its own thread so a chatty git cannot block on a full pipe.
+    let stderr = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = e.read_to_end(&mut b);
+            b
+        })
+    });
+    let mut reader = BufReader::new(
+        child
+            .stdout
+            .take()
+            .with_context(|| format!("cannot read the history of {spec}"))?,
+    );
+    let (mut commit, mut sources, mut file, mut line) =
+        (String::new(), Vec::new(), Vec::new(), Vec::new());
+    loop {
+        line.clear();
+        let n = reader
+            .read_until(b'\n', &mut line)
+            .with_context(|| format!("cannot read the history of {spec}"))?;
+        // Added lines start with "+", so only git itself writes "commit " or "diff --git " here.
+        let new_commit = n == 0 || line.starts_with(b"commit ");
+        if new_commit || line.starts_with(b"diff --git ") {
+            sources.extend(added_source(root, &commit, &file, &keep));
+            file.clear();
+        }
+        if new_commit {
+            if !commit.is_empty() {
+                each(&commit, std::mem::take(&mut sources));
+            }
+            if n == 0 {
+                break;
+            }
+            commit = String::from_utf8_lossy(&line[7..]).trim().to_string();
+        } else if file.len() <= MAX_PATCH
+            && [&b"diff --git "[..], b"@@ ", b"+"]
+                .iter()
+                .any(|p| line.starts_with(p))
+        {
+            // Removed lines are never kept: deleting a big file must not push its additions over a cap.
+            file.extend_from_slice(&line);
+        }
+    }
+    let status = child
+        .wait()
+        .with_context(|| format!("cannot read the history of {spec}"))?;
+    let err = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    if !status.success() {
+        bail!(
+            "cannot read the history of {spec}: {}",
+            failure(&args, status, &err)
+        );
+    }
+    Ok(())
+}
+
+/// One file's added lines from a `-U0` diff, rebuilt at their own line numbers (other lines left
+/// empty), so findings get real line numbers without reading the blob. If that text holds a NUL or
+/// looks binary, the blob decides as in diff mode: it may be UTF-16. That costs one `git cat-file`
+/// per binary file change in history.
+fn added_source(
+    root: &Path,
+    commit: &str,
+    diff: &[u8],
+    keep: &impl Fn(&str) -> bool,
+) -> Option<Source> {
+    let diff = String::from_utf8_lossy(diff);
+    let (path, ranges) = parse_diff(&diff).pop()?;
+    if !keep(&path) {
+        return None;
+    }
+    let added = diff
+        .lines()
+        .skip_while(|l| !l.starts_with("@@ "))
+        .filter_map(|l| l.strip_prefix('+'));
+    let mut text = String::new();
+    let mut next = 1;
+    for (n, content) in ranges.iter().flat_map(|&(a, b)| a..=b).zip(added) {
+        if n > MAX_FILE_BYTES {
+            return None; // that many newlines alone are over the size cap
+        }
+        while next < n {
+            text.push('\n');
+            next += 1;
+        }
+        text.push_str(content);
+        text.push('\n');
+        next += 1;
+    }
+    if text.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    // A short UTF-16 line has too few NULs to look binary, and its BOM is lost to lossy decoding.
+    if !text.contains('\0')
+        && let Some(src) = scan::from_bytes(path.clone(), text.as_bytes(), Some(ranges.clone()))
+    {
+        return Some(src);
+    }
+    let bytes = git(root, &["cat-file", "blob", &format!("{commit}:{path}")]).ok()?;
+    scan::from_bytes(path, &bytes, Some(ranges))
 }
 
 /// Parses `git diff -U0` into (path, added line ranges). Files with only deletions get no entry.
@@ -230,6 +390,22 @@ mod tests {
             parse_diff(diff),
             vec![("a.py".to_string(), vec![(1, 2), (7, 7)])]
         );
+    }
+
+    #[test]
+    fn history_rebuilds_added_lines_at_their_line_numbers() {
+        let diff = b"diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -1,0 +2,2 @@\n+x\n+++ y\n@@ -9 +5 @@\n+z\r\n";
+        let src = added_source(&std::env::temp_dir(), "c", diff, &|_| true).unwrap();
+        assert_eq!(src.path, "a.py");
+        assert_eq!(src.text, "\nx\n++ y\n\nz\n"); // line 4 empty, z on line 5
+        assert_eq!(src.added, Some(vec![(2, 3), (5, 5)]));
+        assert!(added_source(&std::env::temp_dir(), "c", diff, &|_| false).is_none());
+        // A line number past the size cap means the file is over it: skipped, not padded.
+        let far = format!(
+            "diff --git a/a b/a\n+++ b/a\n@@ -0,0 +{} @@\n+x\n",
+            MAX_FILE_BYTES + 1
+        );
+        assert!(added_source(&std::env::temp_dir(), "c", far.as_bytes(), &|_| true).is_none());
     }
 
     #[test]
