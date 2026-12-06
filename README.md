@@ -146,6 +146,27 @@ dewtrap scan --baseline .dewtrap-baseline         # report only new ones
 
 A baselined secret is still a leaked secret: rotate it.
 
+### Autofix
+
+Some findings have a safe, mechanical fix. Preview it, then apply it:
+
+```sh
+dewtrap scan --fix          # print the fixes as a unified diff; nothing is written
+dewtrap scan --fix=apply    # write them, re-scan the changed files, report what is left
+```
+
+Fixes run only in a scan of the working tree (not with `--staged` or `--diff`), never on suppressed or baselined findings, and only on regular UTF-8 files under the size cap inside the scanned paths, never through a symlink. Writes are atomic and keep permissions, line endings and a UTF-8 BOM. In JSON, fixable findings carry `"fixable": true`.
+
+| Rule | Fix |
+|---|---|
+| INJ-007 | `yaml.load(x)` (one argument, no Loader) → `yaml.safe_load(x)` |
+| WEB-001 | `verify=False` → `verify=True`, `rejectUnauthorized: false` → `true`, `NODE_TLS_REJECT_UNAUTHORIZED=0` → `1` (not on `jwt` lines) |
+| LOG-002 | `logger.error(e)` / `logger.error(str(e))` → `logger.error(e, exc_info=True)` |
+| SH-001 | drops curl `-k` / `--insecure` and wget `--no-check-certificate`; `http.sslVerify false` → `true` |
+| DEP-002 | `strict-ssl false` → `true`, `enableStrictSsl: false` → `true` <!-- dewtrap:ignore DEP-002 reason="rule example" --> |
+| MCP-003 | `"enableAllProjectMcpServers": true` → `false` |
+| WEB-016 | minimum TLS version `TLSv1`/`TLSv1.1`/`SSLv3` → TLS 1.2 |
+
 ### Silencing one line
 
 ```python
