@@ -290,6 +290,7 @@ mod tests {
             snippet: String::new(),
             fix: "",
             fingerprint: String::new(),
+            commit: None,
             span: None,
             fixable: false,
         }

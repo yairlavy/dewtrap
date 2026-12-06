@@ -424,18 +424,19 @@ fn fix_previews_applies_and_leaves_suppressed_and_baselined_lines() {
 }
 
 #[test]
-fn fix_refuses_staged_and_diff_modes() {
+fn fix_refuses_git_modes() {
     let dir = repo("fix-modes");
     std::fs::write(dir.join("a.py"), "cfg = yaml.load(f)\n").unwrap();
     for args in [
         &["scan", "--staged", "--fix"][..],
         &["scan", "--diff", "main", "--fix=apply"],
+        &["scan", "--history", "--fix=apply"],
     ] {
         let out = dewtrap(&dir, args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.starts_with("dewtrap: error: cannot fix with --staged or --diff:"),
+            stderr.starts_with("dewtrap: error: cannot fix with --staged, --diff or --history:"),
             "{stderr}"
         );
     }
@@ -443,4 +444,199 @@ fn fix_refuses_staged_and_diff_modes() {
         std::fs::read_to_string(dir.join("a.py")).unwrap(),
         "cfg = yaml.load(f)\n"
     );
+}
+
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// (rule, file, line, commit) of each finding in a JSON report.
+fn found(out: &Output) -> Vec<(String, String, u64, String)> {
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["rule_id"].as_str().unwrap().to_string(),
+                f["file"].as_str().unwrap().to_string(),
+                f["line"].as_u64().unwrap(),
+                f["commit"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn history_finds_a_secret_removed_later_and_a_range_limits_it() {
+    let dir = repo("history");
+    std::fs::write(dir.join("app.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    git(&dir, &["branch", "base"]);
+    // Built at run time, so no real-looking key sits in this file.
+    let secret = format!("key = \"{}{}\"\n", "AKIA", "Q3XB4ZC7RT2MLW9P");
+    std::fs::write(dir.join("app.py"), format!("x = 1\n{secret}")).unwrap();
+    git(&dir, &["commit", "-qam", "add key"]);
+    let added = git_out(&dir, &["rev-parse", "HEAD"]);
+    std::fs::write(dir.join("app.py"), "x = 1\n").unwrap();
+    git(&dir, &["commit", "-qam", "remove key"]);
+
+    assert_eq!(dewtrap(&dir, &["scan"]).status.code(), Some(0)); // gone from the tree
+    let out = dewtrap(&dir, &["scan", "--history", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let want = vec![(
+        "SEC-001".to_string(),
+        "app.py".to_string(),
+        2,
+        added.clone(),
+    )];
+    assert_eq!(found(&out), want);
+    let out = dewtrap(&dir, &["scan", "--history=base..HEAD", "--format", "json"]);
+    assert_eq!(found(&out), want);
+    let out = dewtrap(
+        &dir,
+        &["scan", "--history=HEAD~1..HEAD", "--format", "json"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(found(&out).is_empty());
+
+    let text = String::from_utf8(dewtrap(&dir, &["scan", "--history"]).stdout).unwrap();
+    assert!(
+        text.contains(&format!("app.py:2:8 (commit {added})")),
+        "{text}"
+    );
+    let sarif: serde_json::Value =
+        serde_json::from_slice(&dewtrap(&dir, &["scan", "--history", "--format", "sarif"]).stdout)
+            .unwrap();
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["properties"]["commit"],
+        added.as_str()
+    );
+    // --history conflicts with the other git modes.
+    for other in [&["--staged"][..], &["--diff", "base"]] {
+        let args = [&["scan", "--history"][..], other].concat();
+        assert_eq!(dewtrap(&dir, &args).status.code(), Some(2), "{other:?}");
+    }
+}
+
+/// A range's history scan reads the config from its base, as --diff does: the commits under
+/// review cannot turn off the rules that scan them.
+#[test]
+fn history_range_uses_the_config_from_the_base() {
+    let dir = repo("history-config");
+    std::fs::write(dir.join(".dewtrap.toml"), "[rules]\ndisable = [\"SLOP\"]\n").unwrap();
+    std::fs::write(dir.join("app.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    std::fs::write(
+        dir.join(".dewtrap.toml"),
+        "[rules]\ndisable = [\"INJ\", \"SLOP\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.py"), "x = 1\neval(user_input)\n").unwrap();
+    git(&dir, &["commit", "-qam", "pr"]);
+    let out = dewtrap(&dir, &["scan", "--history=base..HEAD"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
+    assert_eq!(out.status.code(), Some(1));
+}
+
+/// A --history value that starts with "-" would reach git log as an option.
+#[test]
+fn history_rev_that_looks_like_an_option_is_rejected() {
+    let dir = repo("history-option");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    let target = dir.join("pwned");
+    for arg in [
+        format!("--history=--output={}", target.display()),
+        "--history=-p".to_string(),
+    ] {
+        assert_eq!(
+            dewtrap(&dir, &["scan", &arg]).status.code(),
+            Some(2),
+            "{arg}"
+        );
+    }
+    assert!(!target.exists());
+}
+
+/// log.showSignature makes git log run the repo's gpg.program on every signed commit.
+#[cfg(unix)]
+#[test]
+fn history_runs_no_command_from_git_config() {
+    let dir = repo("history-gpg");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+    // A commit carrying a (fake) signature, which is all git needs to call gpg.program.
+    let commit = format!(
+        "tree {}\nparent {}\nauthor t <t@example.com> 1700000000 +0000\n\
+         committer t <t@example.com> 1700000000 +0000\n\
+         gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n",
+        git_out(&dir, &["rev-parse", "HEAD^{tree}"]),
+        git_out(&dir, &["rev-parse", "HEAD"])
+    );
+    std::fs::write(dir.join("commit.txt"), commit).unwrap();
+    let sha = git_out(&dir, &["hash-object", "-t", "commit", "-w", "commit.txt"]);
+    git(&dir, &["update-ref", "refs/heads/main", &sha]);
+    std::fs::remove_file(dir.join("commit.txt")).unwrap();
+    let marker = dir.join("pwned-gpg");
+    let script = dir.join("gpg.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&dir, &["config", "log.showSignature", "true"]);
+    git(&dir, &["config", "gpg.program", script.to_str().unwrap()]);
+    git(
+        &dir,
+        &[
+            "config",
+            "core.fsmonitor",
+            &format!("touch '{}'; false", marker.display()),
+        ],
+    );
+
+    assert_eq!(dewtrap(&dir, &["scan", "--history"]).status.code(), Some(0));
+    assert!(!marker.exists(), "git ran a command from the repo's config");
+}
+
+#[test]
+fn github_format_maps_severity_to_workflow_commands() {
+    let dir = repo("github");
+    std::fs::write(
+        dir.join("a.py"),
+        "eval(x)\ntry:\n    x()\nexcept:\n    pass\n",
+    )
+    .unwrap();
+    let out = dewtrap(&dir, &["scan", "--format", "github", "--fail-on", "P3"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines.contains(&"::error file=a.py,line=1,col=1,title=INJ-005::eval/exec on a non-literal"),
+        "{text}"
+    );
+    assert!(
+        lines.iter().all(|l| ["::error ", "::warning ", "::notice "]
+            .iter()
+            .any(|p| l.starts_with(p))),
+        "{text}"
+    );
+    assert!(lines.len() >= 2, "{text}");
 }
