@@ -1,0 +1,42 @@
+# The VS Code extension in editors/vscode: typecheck, unit tests, and a .vsix as an artifact.
+name: vscode
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - editors/vscode/**
+      - tests/golden/findings.json
+      - .github/workflows/vscode.yml
+  pull_request:
+    paths:
+      - editors/vscode/**
+      - tests/golden/findings.json
+      - .github/workflows/vscode.yml
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # No install scripts: only @vscode/vsce-sign has one, and packaging does not need it.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dewtrap-vscode
+          path: editors/vscode/*.vsix
+          if-no-files-found: error

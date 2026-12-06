@@ -1,0 +1,104 @@
+{
+  "name": "dewtrap",
+  "displayName": "dewtrap",
+  "description": "Findings from the dewtrap local security and code-quality scanner, in the Problems panel.",
+  "version": "0.1.0",
+  "publisher": "yairlavy",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yairlavy/dewtrap",
+    "directory": "editors/vscode"
+  },
+  "bugs": "https://github.com/yairlavy/dewtrap/issues",
+  "homepage": "https://github.com/yairlavy/dewtrap/tree/main/editors/vscode#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "security",
+    "sast",
+    "secrets",
+    "scanner",
+    "lint"
+  ],
+  "main": "./out/src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode the scanner still runs, but only from dewtrap.path in your user settings or from PATH, never from a path the workspace sets.",
+      "restrictedConfigurations": [
+        "dewtrap.path"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "dewtrap scans files on disk."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "dewtrap.scanWorkspace",
+        "title": "Scan workspace",
+        "category": "dewtrap"
+      },
+      {
+        "command": "dewtrap.explainRule",
+        "title": "Explain rule",
+        "category": "dewtrap"
+      }
+    ],
+    "configuration": {
+      "title": "dewtrap",
+      "properties": {
+        "dewtrap.path": {
+          "type": "string",
+          "default": "dewtrap",
+          "markdownDescription": "The dewtrap executable: a name looked up on `PATH` (absolute entries only), or an absolute path. Ignored when set by an untrusted workspace."
+        },
+        "dewtrap.minimumSeverity": {
+          "type": "string",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ],
+          "enumDescriptions": [
+            "Only P0 (critical)",
+            "P1 and above",
+            "P2 and above",
+            "Everything"
+          ],
+          "default": "P3",
+          "description": "Show findings at or above this severity. P0 and P1 are errors, P2 warnings, P3 information."
+        },
+        "dewtrap.scanOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Scan the workspace folder again when a file in it is saved."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "tsc -p . && node --test \"out/test/*.test.js\"",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "18.19.130",
+    "@types/vscode": "1.85.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  }
+}
