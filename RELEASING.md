@@ -86,6 +86,15 @@ git push origin vX.Y.Z
 
 3. **package**: `dewtrap-<target>.tar.gz` (`.zip` on Windows) with the binary, README and licenses, plus a `.sha256` file for each archive.
 4. **publish** (tags only): signs a build-provenance attestation for every archive, then creates the GitHub Release `vX.Y.Z` with all archives and checksums and generated notes.
+5. **wheels** and **sdist** (every run): Python wheels that carry the binary (maturin `bindings = "bin"`, see `pyproject.toml`) for the same six platforms (Linux wheels are `manylinux` builds of the `-gnu` targets) and a source distribution. The wheel is installed and run with `--version` where the runner can execute it.
+6. After **publish** succeeds, on tags only:
+   - **docker**: copies the two musl binaries into `Dockerfile` (`FROM scratch`, user 65532, `WORKDIR /src`), pushes `ghcr.io/yairlavy/dewtrap:vX.Y.Z` and `:latest` for `linux/amd64` and `linux/arm64` with BuildKit provenance and SBOM, and signs a build-provenance attestation for the image digest.
+   - **pypi**: uploads the wheels and sdist to PyPI by Trusted Publishing (environment `pypi`), with PEP 740 attestations.
+   - **crates-io**: `cargo publish --locked` by Trusted Publishing (environment `crates-io`). Skipped, not failed, until the repository variable `CRATES_IO_TRUSTED_PUBLISHING` is `true`.
+
+   A failure in one of these does not undo the GitHub Release. Fix the cause and re-run the failed job (**Re-run failed jobs**); PyPI and crates.io refuse a version they already have, so a re-run after a partial upload fails there and needs a new PATCH release.
+
+The image, wheels, crate and Homebrew formula need the one-time setup in [section 9](#9-one-time-setup).
 
 After it finishes, replace the generated notes with the changelog section:
 
@@ -108,6 +117,15 @@ done
 ```
 
 Check the release page shows the right notes and that it is marked **Latest**: `install.sh`, `install.ps1` and the Action's default `version: latest` follow it.
+
+The other channels:
+
+```sh
+docker run --rm ghcr.io/yairlavy/dewtrap:vX.Y.Z --version
+gh attestation verify oci://ghcr.io/yairlavy/dewtrap:vX.Y.Z --repo yairlavy/dewtrap
+uvx dewtrap@X.Y.Z --version          # or: pipx run dewtrap==X.Y.Z --version
+cargo install dewtrap --version X.Y.Z --locked   # once crates.io publishing is on
+```
 
 ## 6. Test the installers and the Action
 
@@ -139,17 +157,27 @@ The Action: in a scratch repository, open a pull request with a workflow that us
 
 The "Install dewtrap" step must download the release; the warning "building it from source with cargo" means it did not find the binary. Re-running the `action-test` workflow on any PR that touches `action.yml` covers the same path on Linux and macOS.
 
-## 7. crates.io (optional)
+## 7. crates.io and Homebrew
 
-Needs a crates.io API token with publish rights for `dewtrap` (`cargo login`). Publishing is permanent: a version can be yanked but never deleted or replaced.
+**crates.io.** Once Trusted Publishing is on (section 9), the **crates-io** job publishes the tag. Publishing is permanent: a version can be yanked but never deleted or replaced. To publish by hand instead (the very first release must be published this way, see section 9), with an API token from `cargo login`:
 
 ```sh
 git switch --detach vX.Y.Z
-cargo publish --dry-run --locked     # packs about 29 files; tests/plugins.rs and repo tooling are excluded on purpose
+cargo publish --dry-run --locked     # tests/plugins.rs and repo tooling are excluded on purpose
 cargo publish --locked
 ```
 
 Then check `cargo install dewtrap --version X.Y.Z --locked` in a clean environment.
+
+**Homebrew.** After the GitHub Release exists, update the formula in the tap from this repository's template:
+
+```sh
+git clone https://github.com/yairlavy/homebrew-tap /tmp/homebrew-tap
+cp packaging/homebrew/dewtrap.rb /tmp/homebrew-tap/Formula/dewtrap.rb   # only if the template changed
+packaging/homebrew/update.sh X.Y.Z /tmp/homebrew-tap/Formula/dewtrap.rb  # version + the four sha256 from the release's .sha256 files
+cd /tmp/homebrew-tap && brew install --build-from-source ./Formula/dewtrap.rb && brew test dewtrap
+git commit -am "dewtrap X.Y.Z" && git push
+```
 
 ## 8. Announce
 
@@ -174,4 +202,20 @@ gh release delete vX.Y.Z --repo yairlavy/dewtrap --cleanup-tag --yes
 cargo yank --version X.Y.Z dewtrap
 ```
 
+PyPI: yank the release on the project's page (Manage > Releases), which hides it from installers that do not pin it. ghcr.io: point `latest` back at the previous release (`docker buildx imagetools create -t ghcr.io/yairlavy/dewtrap:latest ghcr.io/yairlavy/dewtrap:vPREV`). Homebrew: revert the formula commit in the tap.
+
 Then add a `### Security` or `### Fixed` note for the patch release that says what was wrong with `X.Y.Z`. If the workflow failed before the **publish** job, nothing was released: fix `main` and release the next PATCH.
+
+## 9. One-time setup
+
+Done once by the repository owner, before the first tag. Until each is done, the matching job fails (PyPI, image) or is skipped (crates.io); the GitHub Release itself does not depend on any of them.
+
+**PyPI (Trusted Publishing).** Signed in at pypi.org, open *Your account > Publishing > Add a new pending publisher* (a pending publisher works before the project exists) and enter: PyPI project name `dewtrap`, owner `yairlavy`, repository `dewtrap`, workflow name `release.yml`, environment name `pypi`. On GitHub, *Settings > Environments > New environment* `pypi`; optionally restrict it to tags `v*` and add yourself as a required reviewer. No token or secret is stored.
+
+**crates.io (Trusted Publishing).** crates.io configures Trusted Publishing per existing crate, so publish the first version by hand (section 7) with an API token, then delete that token. Then on crates.io, *dewtrap > Settings > Trusted Publishing > Add*: repository owner `yairlavy`, repository name `dewtrap`, workflow filename `release.yml`, environment `crates-io`. On GitHub, create the environment `crates-io` (same protections as `pypi`) and the repository variable *Settings > Secrets and variables > Actions > Variables* `CRATES_IO_TRUSTED_PUBLISHING` = `true`. The **crates-io** job is skipped until that variable is set. Optionally turn on *Require trusted publishing* for the crate so tokens can no longer publish it.
+
+**ghcr.io.** The first push creates the package `ghcr.io/yairlavy/dewtrap`, private by default. After the first release: *github.com/users/yairlavy/packages/container/dewtrap/settings* > *Change visibility* > Public, and under *Manage Actions access* check that the `dewtrap` repository has write access (it does when the package was created by this repository's workflow). The image's `org.opencontainers.image.source` label links the package to the repository.
+
+**Homebrew tap.** Create the public repository `yairlavy/homebrew-tap` with `Formula/dewtrap.rb` copied from `packaging/homebrew/dewtrap.rb`, filled in by `packaging/homebrew/update.sh X.Y.Z` after the first release (section 7). Users then run `brew install yairlavy/tap/dewtrap`.
+
+**CodeQL.** `.github/workflows/security.yml` is an advanced CodeQL setup for `actions` and `rust`. Code scanning refuses uploads from an advanced setup while the default setup is on, so under *Settings > Code security > Code scanning* keep CodeQL's default setup **off** (or switch it off). No other step: code scanning is free for public repositories.
