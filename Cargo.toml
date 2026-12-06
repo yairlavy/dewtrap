@@ -83,3 +83,8 @@ redundant_closure_for_method_calls = "warn"
 return_self_not_must_use = "warn"
 semicolon_if_nothing_returned = "warn"
 uninlined_format_args = "warn"
+
+# Writes the docs site's rule pages; `test = true` makes `cargo test` run its tests.
+[[example]]
+name = "rule_docs"
+test = true
