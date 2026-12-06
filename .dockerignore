@@ -1,0 +1,5 @@
+# The image holds only the prebuilt binaries and the licenses (see Dockerfile).
+*
+!dist/linux-*/dewtrap
+!LICENSE-MIT
+!LICENSE-APACHE
