@@ -48,7 +48,7 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         DEWTRAP_VERSION: ${{ inputs.version }}
-      run: |
+      run: | # zizmor: ignore[github-env] appends a fixed path under RUNNER_TEMP, no input reaches it
         set -eo pipefail
         root="$RUNNER_TEMP/dewtrap"
         export DEWTRAP_INSTALL_DIR="$root/bin"
