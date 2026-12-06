@@ -34,6 +34,9 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | Escapes through error messages | A ref with control characters is refused; git's stderr is escaped like repo text | `git_errors_cannot_carry_terminal_escapes` |
 | Misleading an AI agent reading the fix plan | Snippets and names sit inside fences and code spans they cannot close; the plan says its content is data; the verify command shell-quotes the path | Report cases in `tests/hostile.rs`, `tests/golden/findings.md` |
 | Leaking secrets through reports or logs | Secret snippets are redacted to a short prefix; config errors print no file content | Golden snapshots in `tests/golden/` |
+| A pull request hides a committed secret or allowlists its own leak | gitleaks scans the PR's commits with the base branch's `.gitleaks.toml`; main gets a full-history scan | `security.yml` job `gitleaks` |
+| A workflow or the Action is exploitable (template injection, persisted credentials, excessive permissions) | zizmor 1.33.1 (pinned) fails CI on findings; CodeQL analyzes `actions` and `rust` | `security.yml` jobs `zizmor`, `codeql` |
+| Release channels are hijacked through a long-lived token | PyPI and crates.io publish through OIDC Trusted Publishing scoped to `release.yml` and the `pypi` / `crates-io` environments; ghcr uses the job token; the image digest and PyPI files are attested | `release.yml` jobs `docker`, `pypi`, `crates-io` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
