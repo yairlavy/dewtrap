@@ -1,0 +1,11 @@
+# gitleaks config for the secret scan in .github/workflows/security.yml: the default rules, plus
+# allowlists for intentional examples only. A pull request is scanned with the base branch's copy
+# of this file, so it cannot allowlist its own leak.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "docs/research quotes an obviously fake OpenAI key on purpose (also in .dewtrapignore)"
+condition = "AND"
+paths = ['''^docs/research/''']
+regexes = ['''sk-proj-AbCdEf0123456789AbCdEf''']
