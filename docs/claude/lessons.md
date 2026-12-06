@@ -31,6 +31,9 @@ I branched from a local `origin/main` that was not fetched after a rebase-merge,
 **L9. Two parallel agents fixed the same `parse_diff` bug in two different ways (PRs #18 and #21).**
 *Rule:* give each parallel stream exclusive files. When two streams touch the same function, merge one and port the other's tests onto it.
 
+**L26. Two PRs both inserted rows before the same line of docs/ASSURANCE_CASE.md, so the second could not merge and needed a replacement PR (#33 → #35, Dec 6).**
+*Why:* I pushed each stream's CHANGELOG and assurance rows as soon as its code was ready, and a pushed branch cannot be rebased here. *Rule:* push a stream's branch only after the previous stream merged and it is rebased on that main; or keep shared-file edits (CHANGELOG, ASSURANCE_CASE, README) in the stream that merges last.
+
 ## Verifying work
 
 **L10. A compile error went unnoticed because I filtered test output for `FAILED|panicked` only (PR #21).**
@@ -76,6 +79,12 @@ I branched from a local `origin/main` that was not fetched after a rebase-merge,
 *Rule:* that is the self-scan working. Suppress only with `dewtrap:ignore ID <reason>`, and build secret-shaped test strings at runtime.
 
 ## Tools and environment
+
+**L27. Repository settings writes (topics, Discussions, Pages) are refused by the GitHub proxy in this environment (Dec 6).**
+*Rule:* do not retry or route around it; list each setting as an owner step in the PR and the plan.
+
+**L28. Seven background agents all stopped at the same moment on the account's usage limit (Dec 5).**
+*Why:* parallel agents share one limit. *Rule:* their work stays in the worktrees; resume each with SendMessage after the reset, and integrate the ones that finished first.
 
 **L22. Claude Docs `update` was rejected with `"as"` at the top level.**
 *Rule:* `{"with": {"as": "markdown", "from": {"kind": "inline", "content": ...}}}` with `ifHash` and `ifRev`; type real characters, not `\u` escapes.
