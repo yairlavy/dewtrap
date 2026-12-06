@@ -15,6 +15,10 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+    # Pinned to the SHA of its `stable` / `nightly` branch, not a release tag: Dependabot cannot
+    # tell the branches apart and once put the stable SHA under a `# nightly` comment (#37).
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
     groups:
       actions:
         patterns: ["*"]
