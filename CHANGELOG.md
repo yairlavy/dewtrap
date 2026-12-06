@@ -22,8 +22,9 @@ First public release: a fast, fully local security and code-quality scanner for 
 - **Git hooks**: `dewtrap hook install` (pre-commit, plus pre-push with `--pre-push`) and a `.pre-commit-hooks.yaml` for the pre-commit framework.
 - **GitHub Action** (`uses: yairlavy/dewtrap@<sha>`): scans the lines a pull request adds, writes the report to the job summary, uploads SARIF to code scanning, and fails on findings only after the reports are out.
 - **Install**: release binaries for Linux, macOS and Windows on x86_64 and ARM64, each with a SHA-256 checksum and a signed build-provenance attestation; `install.sh` and `install.ps1` pick the right one and verify it.
+- **Packages**: each release also publishes a minimal Docker image (`ghcr.io/yairlavy/dewtrap`, multi-arch, non-root, with provenance and SBOM), Python wheels on PyPI (`pipx install dewtrap`) and the crate on crates.io, all through OIDC Trusted Publishing; a Homebrew formula and its update script are in `packaging/homebrew/`.
 - **Coding-agent plugins** for Claude Code (`/plugin install dewtrap --marketplace yairlavy/dewtrap`), Codex (`codex plugin marketplace add yairlavy/dewtrap`) and Gemini CLI (`gemini extensions install https://github.com/yairlavy/dewtrap`), sharing one set of skills to scan, fix, set up and review.
-- **Quality gates for dewtrap itself**: CI on Linux, macOS and Windows, property tests, cargo-fuzz targets with a nightly fuzz run, a 95% line-coverage gate, weekly mutation testing, cargo-deny, OpenSSF Scorecard, and a hostile-repository test suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`).
+- **Quality gates for dewtrap itself**: CI on Linux, macOS and Windows, property tests, cargo-fuzz targets with a nightly fuzz run, a 95% line-coverage gate, weekly mutation testing, cargo-deny, zizmor, gitleaks and CodeQL (Actions and Rust), OpenSSF Scorecard, and a hostile-repository test suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`).
 
 ### Security
 

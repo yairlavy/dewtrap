@@ -15,6 +15,10 @@ categories = ["command-line-utilities", "development-tools"]
 # installers and docs live on GitHub only; tests/plugins.rs reads those, so it stays out too.
 exclude = [
     ".agents/",
+    ".dockerignore",
+    ".gitleaks.toml",
+    "Dockerfile",
+    "packaging/",
     ".claude/",
     ".claude-plugin/",
     ".codex-plugin/",
