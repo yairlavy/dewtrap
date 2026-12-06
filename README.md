@@ -213,6 +213,10 @@ The same four skills (`dewtrap-scan`, `dewtrap-fix`, `dewtrap-setup`, `secure-co
 
 The plugin bundles the skills in `skills/` and the subagents in `.claude/agents/`, which you can also copy into any repo: `/dewtrap-scan`, `/dewtrap-fix`, `/dewtrap-setup`, `/secure-code-review`, plus `dewtrap-reviewer` (read-only), `dewtrap-fixer` and `rule-author`. See [docs/claude-code-integration.md](docs/claude-code-integration.md), including hooks that rescan every file Claude edits.
 
+### VS Code
+
+The extension in [`editors/vscode/`](editors/vscode/) shows findings in the Problems panel. It scans each workspace folder when it opens and after every save, links each rule ID to its docs page, and offers a quick fix that adds `dewtrap:ignore RULE-ID reason="..."` in the file's comment syntax. It runs the `dewtrap` binary you installed (setting `dewtrap.path`); in an untrusted workspace it never uses a path the workspace sets. Until it is on the Marketplace, download the `.vsix` from the `vscode` workflow's artifacts and run `code --install-extension dewtrap-<version>.vsix`.
+
 ## Rules
 
 | ID | Severity | Finds |
@@ -370,6 +374,7 @@ Rules are line-level regexes today. The [design doc](https://claude.ai/artifact/
 
 ## Docs
 
+- [Documentation site](https://yairlavy.github.io/dewtrap/): installation, usage, integrations, the security model, and a page for every rule
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test, branches, commits, PRs
 - [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md): Rust standards for this repo
 - [docs/BRANCHING.md](docs/BRANCHING.md): trunk-based flow and branch protection
