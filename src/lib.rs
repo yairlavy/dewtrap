@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod fix;
 pub mod git;
 pub mod report;
 pub mod rules;

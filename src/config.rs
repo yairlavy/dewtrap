@@ -291,6 +291,7 @@ mod tests {
             fix: "",
             fingerprint: String::new(),
             span: None,
+            fixable: false,
         }
     }
 

@@ -36,6 +36,9 @@ pub struct Finding {
     /// `None` when the snippet is redacted or the match lies past its end. Not serialized.
     #[serde(skip)]
     pub span: Option<(usize, usize)>,
+    /// `dewtrap scan --fix` can rewrite this line; serialized only when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fixable: bool,
 }
 
 /// A file to scan. `added` holds the 1-based line ranges a diff added; `None` means every line.
@@ -155,6 +158,7 @@ impl Engine {
                     fix: rule.fix,
                     fingerprint: fingerprint(rule.id, &src.path, line),
                     span: span(rule, line, m.start(), m.end()),
+                    fixable: crate::fix::fix_line(rule.id, &src.text, line).is_some(),
                 });
             }
         }
