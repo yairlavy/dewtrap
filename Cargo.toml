@@ -36,6 +36,7 @@ exclude = [
     "gemini-extension.json",
     "install.ps1",
     "install.sh",
+    "site/",
     "skills/",
     "tests/plugins.rs",
 ]
