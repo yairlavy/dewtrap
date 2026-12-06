@@ -254,7 +254,11 @@ pub fn markdown(findings: &[Finding]) -> String {
                 "dewtrap scan {}",
                 shell_quote(&printable(&f.file))
             ));
-            let _ = writeln!(s, "  Fix: {}\n  Verify: {verify}\n", f.fix);
+            let _ = writeln!(s, "  Fix: {}", f.fix);
+            if f.fixable {
+                s.push_str("  Autofix: `dewtrap scan --fix` shows it, `--fix=apply` writes it\n");
+            }
+            let _ = writeln!(s, "  Verify: {verify}\n");
         }
     }
     s

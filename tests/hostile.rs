@@ -727,3 +727,169 @@ fn scans_open_no_network_sockets() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// 8. Autofix: writing into the scanned repo
+// ---------------------------------------------------------------------------------------------
+
+/// The real engine's findings for `text`, as if read from `path`.
+fn findings_at(path: &Path, text: &str) -> Vec<dewtrap::scan::Finding> {
+    let src = dewtrap::scan::Source {
+        path: path.to_string_lossy().into_owned(),
+        text: text.into(),
+        added: None,
+    };
+    dewtrap::scan::Engine::new().scan(&src)
+}
+
+const FIXABLE: &str = "cfg = yaml.load(f)\n";
+
+#[cfg(unix)]
+#[test]
+fn fix_never_writes_through_a_symlink_to_outside() {
+    let dir = tmp("fix-symlink");
+    let root = dir.join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    let outside = dir.join("outside.py");
+    std::fs::write(&outside, FIXABLE).unwrap();
+    let link = root.join("link.py");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+    let found = findings_at(&link, FIXABLE);
+    assert!(found.iter().any(|f| f.fixable), "{found:?}");
+    let (plans, warnings) = dewtrap::fix::plan(&found, std::slice::from_ref(&root));
+    assert!(plans.is_empty());
+    assert!(warnings[0].contains("not a regular file"), "{warnings:?}");
+
+    for args in [
+        &["scan", "--fix=apply"][..],
+        &["scan", "link.py", "--fix=apply"],
+    ] {
+        dewtrap(&root, args);
+    }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), FIXABLE);
+    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn fix_never_writes_under_a_symlinked_directory() {
+    let dir = tmp("fix-symlink-dir");
+    let root = dir.join("repo");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("a.py"), FIXABLE).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("linkdir")).unwrap();
+
+    // Through the API, as if the scan had followed the link (or it was swapped in after the scan).
+    let found = findings_at(&root.join("linkdir/a.py"), FIXABLE);
+    let (plans, warnings) = dewtrap::fix::plan(&found, std::slice::from_ref(&root));
+    assert!(plans.is_empty());
+    assert!(warnings[0].contains("symlink"), "{warnings:?}");
+
+    // Named on the command line, as CI might from a list of changed files.
+    for args in [
+        &["scan", "--fix=apply"][..],
+        &["scan", "linkdir/a.py", "--fix=apply"],
+        &["scan", "linkdir", "--fix=apply"],
+    ] {
+        dewtrap(&root, args);
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.join("a.py")).unwrap(),
+        FIXABLE
+    );
+}
+
+#[test]
+fn fix_keeps_crlf_bom_and_untouched_bytes() {
+    let dir = tmp("fix-crlf");
+    let body = "\u{feff}import yaml\r\ncfg = yaml.load(f)\r\nx = 1  \r\nlast = yaml.load(g)";
+    std::fs::write(dir.join("a.py"), body).unwrap();
+    std::fs::write(dir.join("lf.py"), "a = 1\ncfg = yaml.load(f)\n").unwrap();
+    let out = dewtrap(&dir, &["scan", "--fix"]);
+    let diff = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        diff.contains("-last = yaml.load(g)\n\\ No newline at end of file\n"),
+        "{diff}"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("a.py")).unwrap(), body);
+
+    dewtrap(&dir, &["scan", "--fix=apply"]);
+    assert_eq!(
+        std::fs::read(dir.join("a.py")).unwrap(),
+        "\u{feff}import yaml\r\ncfg = yaml.safe_load(f)\r\nx = 1  \r\nlast = yaml.safe_load(g)"
+            .as_bytes()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lf.py")).unwrap(),
+        "a = 1\ncfg = yaml.safe_load(f)\n"
+    );
+}
+
+#[test]
+fn fix_skips_a_file_changed_between_scan_and_write() {
+    let dir = tmp("fix-race");
+    let path = dir.join("a.py");
+    std::fs::write(&path, FIXABLE).unwrap();
+    let found = findings_at(&path, FIXABLE);
+
+    let (plans, warnings) = dewtrap::fix::plan(&found, std::slice::from_ref(&dir));
+    assert_eq!((plans.len(), warnings.len()), (1, 0));
+    let edited = "cfg = yaml.load(f)\nnew = 'edited after the plan'\n";
+    std::fs::write(&path, edited).unwrap();
+    let err = dewtrap::fix::apply(&plans[0]).unwrap_err();
+    assert!(err.contains("changed since it was read"), "{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+
+    // Changed between the scan and the plan: the flagged line moved, so the plan refuses.
+    std::fs::write(&path, format!("# new first line\n{FIXABLE}")).unwrap();
+    let (plans, warnings) = dewtrap::fix::plan(&found, std::slice::from_ref(&dir));
+    assert!(plans.is_empty());
+    assert!(
+        warnings[0].contains("changed since it was scanned"),
+        "{warnings:?}"
+    );
+    let leftovers = std::fs::read_dir(&dir).unwrap().count();
+    assert_eq!(leftovers, 1, "temporary file left behind");
+}
+
+#[test]
+fn fix_skips_utf16_invalid_utf8_and_oversized_files() {
+    let dir = tmp("fix-encodings");
+    let mut utf16 = vec![0xff, 0xfe];
+    for u in FIXABLE.encode_utf16() {
+        utf16.extend(u.to_le_bytes());
+    }
+    let latin1 = b"# caf\xe9\ncfg = yaml.load(f)\n".to_vec();
+    let mut big = FIXABLE.as_bytes().to_vec();
+    big.resize(dewtrap::scan::MAX_FILE_BYTES + 1, b'#');
+    for (name, bytes) in [("u16.py", &utf16), ("latin1.py", &latin1), ("big.py", &big)] {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let out = dewtrap(&dir, &["scan", "--fix=apply"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("UTF-16"), "{stderr}");
+    assert!(stderr.contains("not valid UTF-8"), "{stderr}");
+    assert_eq!(std::fs::read(dir.join("u16.py")).unwrap(), utf16);
+    assert_eq!(std::fs::read(dir.join("latin1.py")).unwrap(), latin1);
+    assert_eq!(std::fs::read(dir.join("big.py")).unwrap(), big);
+}
+
+#[cfg(unix)]
+#[test]
+fn fix_keeps_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("fix-mode");
+    let path = dir.join("run.sh");
+    std::fs::write(&path, "#!/bin/sh\ncurl -k https://x.example/a -o a\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    dewtrap(&dir, &["scan", "--fix=apply"]);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "#!/bin/sh\ncurl https://x.example/a -o a\n"
+    );
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o750);
+}

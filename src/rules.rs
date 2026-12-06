@@ -612,8 +612,15 @@ pub static RULES: &[Rule] = &[
         message: "TLS certificate check disabled",
         why: "Without certificate checks anyone on the network path can read and change the traffic.",
         fix: "Keep verification on; pass a CA bundle for private certificates.",
-        bad: &["requests.get(url, verify=False)"],
-        good: &["requests.get(url, verify=CA_BUNDLE)"],
+        bad: &[
+            "requests.get(url, verify=False)",
+            "https.request({ host, rejectUnauthorized: false })",
+        ],
+        good: &[
+            "requests.get(url, verify=CA_BUNDLE)",
+            "requests.get(url, verify=True)",
+            "https.request({ host, rejectUnauthorized: true })",
+        ],
     },
     Rule {
         id: "WEB-002",
@@ -1957,7 +1964,10 @@ pub static RULES: &[Rule] = &[
         why: r#"Logging only str(e) drops the stack trace, so the log says what failed but not where."#,
         fix: r#"Inside except, use logger.exception("what failed"), or pass exc_info=True."#,
         bad: &[r#"logger.error(str(e))"#, r#"logging.error(e)"#],
-        good: &[r#"logger.exception("upload failed")"#],
+        good: &[
+            r#"logger.exception("upload failed")"#,
+            r#"logger.error(e, exc_info=True)"#,
+        ],
     },
     Rule {
         id: "LOG-003",
@@ -2088,6 +2098,7 @@ pub static RULES: &[Rule] = &[
         bad: &[
             r#"ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)"#,
             r#"tls.connect({ minVersion: "TLSv1" })"#,
+            r#"ctx.minimum_version = ssl.TLSVersion.TLSv1"#,
         ],
         good: &[
             r#"ctx.minimum_version = ssl.TLSVersion.TLSv1_2"#,
@@ -2551,6 +2562,38 @@ mod tests {
                     !hits(rule, good),
                     "{} flagged good example: {good}",
                     rule.id
+                );
+            }
+        }
+    }
+
+    /// Each autofix turns at least one `bad` example into a `good` one, no fixed line is still
+    /// flagged, and no `good` example is touched.
+    #[test]
+    fn every_autofix_fixes_its_bad_examples() {
+        use crate::fix::{AUTOFIXES, fix_line};
+        for (id, _) in AUTOFIXES {
+            let rule = RULES
+                .iter()
+                .find(|r| r.id == *id)
+                .expect("autofix for a known rule");
+            let mut to_good = false;
+            for bad in rule.bad {
+                let Some(fixed) = fix_line(id, bad, bad) else {
+                    continue;
+                };
+                assert!(
+                    !hits(rule, &fixed),
+                    "{id}: fix of {bad} still flagged: {fixed}"
+                );
+                to_good |= rule.good.contains(&fixed.as_str());
+            }
+            assert!(to_good, "{id}: no bad example is fixed into a good example");
+            for good in rule.good {
+                assert_eq!(
+                    fix_line(id, good, good),
+                    None,
+                    "{id} changed good example {good}"
                 );
             }
         }

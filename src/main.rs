@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use dewtrap::config::Config;
 use dewtrap::rules::{RULES, Severity};
 use dewtrap::scan::{self, Engine, Finding, Source};
-use dewtrap::{git, report};
+use dewtrap::{fix, git, report};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -78,6 +78,17 @@ struct ScanArgs {
     /// Write the fingerprints of all current findings to this file and exit 0.
     #[arg(long)]
     write_baseline: Option<PathBuf>,
+    /// Fix what has a safe autofix. --fix prints the changes as a diff and writes nothing;
+    /// --fix=apply writes them and reports what is left. Working tree only.
+    #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "diff",
+          value_name = "MODE", conflicts_with = "write_baseline")]
+    fix: Option<FixMode>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum FixMode {
+    Diff,
+    Apply,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -190,6 +201,11 @@ fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<C
 }
 
 fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
+    if args.fix.is_some() && (args.staged || args.diff.is_some()) {
+        bail!(
+            "cannot fix with --staged or --diff: fixes are written to the working tree; run `dewtrap scan --fix` without them"
+        );
+    }
     let (sources, config) = if args.staged || args.diff.is_some() {
         let root = git::root()?;
         let config = match &args.diff {
@@ -214,9 +230,8 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         (walk(&args.paths, config.clone()), config)
     };
 
-    let mut findings = Engine::new()
-        .require_reason(args.require_reason)
-        .scan_all(&sources);
+    let engine = Engine::new().require_reason(args.require_reason);
+    let mut findings = engine.scan_all(&sources);
     let warnings = config.as_ref().map(Config::warnings).unwrap_or_default();
     if let Some(c) = &config {
         c.apply(&mut findings);
@@ -239,19 +254,41 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         );
         return Ok(ExitCode::SUCCESS);
     }
-    if let Some(path) = &args.baseline {
-        let known = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read baseline {}", path.display()))?;
-        let known: HashSet<&str> = known.lines().map(str::trim).collect();
-        findings.retain(|f| !known.contains(f.fingerprint.as_str()));
+    let known = match &args.baseline {
+        Some(path) => std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read baseline {}", path.display()))?,
+        None => String::new(),
+    };
+    let known: HashSet<&str> = known.lines().map(str::trim).collect();
+    findings.retain(|f| !known.contains(f.fingerprint.as_str()));
+
+    let mut diff = None;
+    if let Some(mode) = args.fix {
+        let rescan = |s: &[Source]| {
+            let mut f = engine.scan_all(s);
+            if let Some(c) = &config {
+                c.apply(&mut f);
+            }
+            f.retain(|f| !known.contains(f.fingerprint.as_str()));
+            f
+        };
+        match fix::run(
+            findings.clone(),
+            &args.paths,
+            mode == FixMode::Apply,
+            rescan,
+        ) {
+            fix::Outcome::Diff(d) => diff = Some(d),
+            fix::Outcome::Applied(left) => findings = left,
+        }
     }
 
-    let out = match args.format {
+    let out = diff.unwrap_or_else(|| match args.format {
         Format::Text => report::text(&findings, use_color(args.color, args.output.is_some())),
         Format::Json => report::json(&findings, &warnings),
         Format::Sarif => report::sarif(&findings),
         Format::Md => report::markdown(&findings),
-    };
+    });
     match &args.output {
         Some(path) => {
             std::fs::write(path, out)

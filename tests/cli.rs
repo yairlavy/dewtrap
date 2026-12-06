@@ -364,3 +364,83 @@ fn color_follows_flag_env_and_output_file() {
     let written = std::fs::read(&report).unwrap();
     assert!(written.starts_with(b"P1 INJ-005") && !written.contains(&0x1b));
 }
+
+#[test]
+fn fix_previews_applies_and_leaves_suppressed_and_baselined_lines() {
+    let dir = repo("fix");
+    std::fs::write(dir.join("a.py"), "logger.error(e)\n").unwrap();
+    assert!(
+        dewtrap(&dir, &["scan", "--write-baseline", "base.txt"])
+            .status
+            .success()
+    );
+    let body = concat!(
+        "logger.error(e)\n",
+        "cfg = yaml.load(f)\n",
+        "r = requests.get(u, verify=False)  # dewtrap:ignore WEB-001 reason=\"test host\"\n",
+        "eval(x)\n",
+    );
+    std::fs::write(dir.join("a.py"), body).unwrap();
+
+    let json = |args: &[&str]| -> Vec<serde_json::Value> {
+        let out = dewtrap(&dir, &[args, &["--format", "json"]].concat());
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["findings"].as_array().unwrap().clone()
+    };
+    let found = json(&["scan", "--baseline", "base.txt"]);
+    let fixable: Vec<_> = found
+        .iter()
+        .map(|f| (f["rule_id"].as_str().unwrap(), f.get("fixable").is_some()))
+        .collect();
+    assert_eq!(fixable, [("INJ-007", true), ("INJ-005", false)]);
+
+    let preview = dewtrap(&dir, &["scan", "--baseline", "base.txt", "--fix"]);
+    assert_eq!(preview.status.code(), Some(1));
+    let diff = String::from_utf8_lossy(&preview.stdout);
+    assert!(
+        diff.starts_with("--- a/a.py\n+++ b/a.py\n@@ -1,4 +1,4 @@\n"),
+        "{diff}"
+    );
+    assert!(
+        diff.contains("-cfg = yaml.load(f)\n+cfg = yaml.safe_load(f)\n"),
+        "{diff}"
+    );
+    assert!(
+        !diff.contains("exc_info") && !diff.contains("verify=True"),
+        "{diff}"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("a.py")).unwrap(), body);
+
+    let left = json(&["scan", "--baseline", "base.txt", "--fix=apply"]);
+    let ids: Vec<_> = left
+        .iter()
+        .map(|f| f["rule_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["INJ-005"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.py")).unwrap(),
+        body.replace("yaml.load(", "yaml.safe_load(")
+    );
+}
+
+#[test]
+fn fix_refuses_staged_and_diff_modes() {
+    let dir = repo("fix-modes");
+    std::fs::write(dir.join("a.py"), "cfg = yaml.load(f)\n").unwrap();
+    for args in [
+        &["scan", "--staged", "--fix"][..],
+        &["scan", "--diff", "main", "--fix=apply"],
+    ] {
+        let out = dewtrap(&dir, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.starts_with("dewtrap: error: cannot fix with --staged or --diff:"),
+            "{stderr}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.py")).unwrap(),
+        "cfg = yaml.load(f)\n"
+    );
+}
