@@ -35,7 +35,9 @@ main ──●────────●──────────●──
 
 ## 3. Branch protection for `main`
 
-Configure under **Settings → Rules → Rulesets** (preferred; branch protection rules are equivalent). Target: default branch.
+Configure under **Settings → Rules → Rulesets** (preferred; branch protection rules are equivalent). Target: default branch. The two rulesets are kept as files: **New ruleset → Import a ruleset**, then pick [`.github/rulesets/main.json`](../.github/rulesets/main.json) and [`.github/rulesets/release-tags.json`](../.github/rulesets/release-tags.json). The bypass actor is the repository Admin role (role id 5): with one maintainer, GitHub does not let you approve your own pull request, so the admin merges a reviewed PR through the bypass, never by pushing to `main`.
+
+How outside contributions work, as in most open-source projects: anyone can fork and open a pull request (read access is enough); only collaborators with write access can push branches here; nothing reaches `main` without a pull request that the code owner approved and whose checks pass. Under **Settings → Actions → General → Approval for running fork pull request workflows from contributors**, choose **Require approval for all external contributors**, so a maintainer reads a fork's changes (above all `.github/workflows/`) before any workflow runs on them.
 
 | Setting | Value | Why |
 |---------|-------|-----|
