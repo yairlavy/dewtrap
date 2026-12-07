@@ -1,0 +1,101 @@
+tool,app,rule,family,severity,file,line,label,note
+dewtrap,dvpwa,SLOP-005,SLOP,P3,sqli/static/js/jquery-3.2.1.min.js,2,tp,"empty catch is there, but in a vendored minified library"
+dewtrap,dvpwa,INJ-009,INJ,P2,sqli/static/js/jquery-3.2.1.min.js,3,fp,"innerHTML inside a vendored minified library, not app data"
+dewtrap,dvpwa,ERR-002,ERR,P3,sqli/static/js/materialize.js,7673,fp,line is inside a /* */ block comment
+dewtrap,dvpwa,ERR-002,ERR,P3,sqli/static/js/materialize.js,7800,fp,line is inside a /* */ block comment
+dewtrap,dvpwa,INJ-009,INJ,P2,sqli/static/js/materialize.min.js,6,fp,"innerHTML inside a vendored minified library, not app data"
+dewtrap,dvpwa,SLOP-005,SLOP,P3,sqli/static/js/materialize.min.js,6,tp,"empty catch is there, but in a vendored minified library"
+dewtrap,juiceshop,CICD-001,CICD,P2,.github/workflows/codeql-analysis.yml,23,tp,"tag or branch ref, not a SHA"
+dewtrap,juiceshop,CICD-001,CICD,P2,.github/workflows/codeql-analysis.yml,34,tp,"tag or branch ref, not a SHA"
+dewtrap,juiceshop,CICD-001,CICD,P2,.github/workflows/image_actions.yml,30,tp,"tag or branch ref, not a SHA"
+dewtrap,juiceshop,CICD-001,CICD,P2,.github/workflows/image_actions.yml,33,tp,"tag or branch ref, not a SHA"
+dewtrap,juiceshop,SLOP-001,SLOP,P3,data/static/codefixes/adminSectionChallenge_1_correct.ts,2,tp,TODO with no ticket reference
+dewtrap,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginBenderChallenge_1.ts,18,tp,"request body in a SQL template string (codefixes snippet, vulnerable by design)"
+dewtrap,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginBenderChallenge_4.ts,15,tp,"request body in a SQL template string (codefixes snippet, vulnerable by design)"
+dewtrap,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginJimChallenge_2.ts,15,tp,"request body in a SQL template string (codefixes snippet, vulnerable by design)"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/ar_SA.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/bg_BG.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/bn_BD.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/es_ES.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,5,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,7,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,23,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,49,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,77,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,286,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/fa_IR.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,493,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/fa_IR.json,604,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/ka_GE.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/ko_KR.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/pt_BR.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/ro_RO.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,PRM-002,PRM,P2,data/static/i18n/zh_TW.json,372,debatable,stray U+200B in a translation: real but harmless
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/i18n/zh_TW.json,475,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/legal.md,3,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,data/static/legal.md,11,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SEC-006,SEC,P1,data/static/users.yml,63,tp,seeded account password in app data (vulnerable by design)
+dewtrap,juiceshop,SEC-006,SEC,P1,data/static/users.yml,107,tp,seeded account password in app data (vulnerable by design)
+dewtrap,juiceshop,SEC-006,SEC,P1,data/static/users.yml,277,tp,seeded account password in app data (vulnerable by design)
+dewtrap,juiceshop,SEC-006,SEC,P1,data/static/users.yml,296,tp,seeded account password in app data (vulnerable by design)
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/about/about.component.html,16,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/about/about.component.html,21,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/about/about.component.html,32,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/recycle/recycle.component.html,67,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/score-board/components/challenges-unavailable-warning/challenges-unavailable-warning.component.spec.ts,76,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/score-board/components/tutorial-mode-warning/tutorial-mode-warning.component.spec.ts,20,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/score-board/helpers/challenge-filtering.spec.ts,7,fp,"prose that names the stock placeholder text, not placeholder text itself"
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/token-sale/token-sale.component.html,28,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/token-sale/token-sale.component.html,62,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,frontend/src/app/token-sale/token-sale.component.html,71,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,61,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,72,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,81,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,135,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,274,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,349,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/fa_IR.json,352,fp,ZWNJ (U+200C) required by Persian orthography in a translation
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/assets/i18n/pt_PT.json,450,debatable,stray U+200B in a translation: real but harmless
+dewtrap,juiceshop,SLOP-001,SLOP,P3,frontend/src/hacking-instructor/challenges/loginJim.ts,22,tp,TODO with no ticket reference
+dewtrap,juiceshop,PRM-002,PRM,P2,frontend/src/hacking-instructor/challenges/passwordStrength.ts,52,fp,ZWJ inside an emoji sequence
+dewtrap,juiceshop,SLOP-002,SLOP,P2,ftp/acquisitions.md,9,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SLOP-002,SLOP,P2,ftp/acquisitions.md,12,tp,stock Latin placeholder text shipped in a page or document
+dewtrap,juiceshop,SEC-002,SEC,P0,infrastructure/terraform/networking.tf,171,tp,RSA private key inline in Terraform
+dewtrap,juiceshop,SLOP-001,SLOP,P3,lib/codingChallenges.ts,64,tp,TODO with no ticket reference
+dewtrap,juiceshop,WEB-008,WEB,P3,lib/insecurity.ts,192,tp,auth token cookie set without Secure/HttpOnly
+dewtrap,juiceshop,SLOP-001,SLOP,P3,routes/b2bOrder.ts,8,tp,FIXME with no ticket reference (ts-expect-error justification)
+dewtrap,juiceshop,INJ-002,INJ,P1,routes/search.ts,23,tp,"UNION SQL injection, documented challenge"
+dewtrap,juiceshop,INJ-006,INJ,P1,routes/userProfile.ts,65,tp,eval on user-controlled username (SSTI/RCE challenge)
+dewtrap,juiceshop,SLOP-001,SLOP,P3,server.ts,18,tp,FIXME with no ticket reference (ts-expect-error justification)
+dewtrap,juiceshop,SLOP-001,SLOP,P3,server.ts,346,tp,FIXME with no ticket reference (ts-expect-error justification)
+dewtrap,juiceshop,SEC-002,SEC,P0,terraform/networking.tf,171,tp,RSA private key inline in Terraform
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/data-export.test.ts,110,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/data-export.test.ts,343,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/erasure-request.test.ts,55,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/login.test.ts,147,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/order-history.test.ts,25,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/quantity.test.ts,74,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/user-profile.test.ts,58,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/user.test.ts,240,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/api/user.test.ts,318,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/administration.spec.ts,5,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/b2bOrder.spec.ts,37,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/changePassword.spec.ts,31,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/chatbot.spec.ts,8,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/complain.spec.ts,5,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,INJ-006,INJ,P1,test/cypress/e2e/contact.spec.ts,263,debatable,eval in an e2e test on a captcha string from the app under test
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/dataExport.spec.ts,26,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/passwordHashLeak.spec.ts,3,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SEC-006,SEC,P1,test/cypress/e2e/restApi.spec.ts,4,debatable,test logs in with a seeded demo account
+dewtrap,juiceshop,SLOP-001,SLOP,P3,test/cypress/e2e/scoreBoard.spec.ts,30,tp,TODO with no ticket reference
+dewtrap,juiceshop,IAC-001,IAC,P3,test/smoke/Dockerfile,1,tp,FROM alpine with no tag
+dewtrap,nodegoat,CICD-001,CICD,P2,.github/workflows/e2e-test.yml,16,tp,"tag ref, not a SHA"
+dewtrap,nodegoat,CICD-001,CICD,P2,.github/workflows/lint.yml,16,tp,"tag ref, not a SHA"
+dewtrap,nodegoat,INJ-009,INJ,P2,app/assets/vendor/html5shiv.js,6,fp,"innerHTML inside a vendored minified library, not app data"
+dewtrap,nodegoat,SLOP-005,SLOP,P3,app/assets/vendor/jquery.min.js,4,tp,"empty catch is there, but in a vendored minified library"
+dewtrap,nodegoat,SLOP-005,SLOP,P3,app/assets/vendor/jquery.min.js,5,tp,"empty catch is there, but in a vendored minified library"
+dewtrap,nodegoat,ERR-002,ERR,P3,app/data/allocations-dao.js,75,fp,line is inside a /* */ block comment
+dewtrap,nodegoat,SEC-006,SEC,P1,artifacts/db-reset.js,36,debatable,commented-out bcrypt hash with the plaintext password in a trailing comment (seed script)
+dewtrap,nodegoat,WEB-017,WEB,P3,config/env/development.js,11,fp,livereload script from the local dev host; SRI does not apply
+dewtrap,nodegoat,SLOP-001,SLOP,P3,server.js,40,tp,TODO with no ticket reference
+dewtrap,nodegoat,SLOP-001,SLOP,P3,server.js,120,tp,TODO with no ticket reference

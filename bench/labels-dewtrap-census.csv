@@ -1,0 +1,51 @@
+tool,app,rule,family,severity,file,line,label,note
+dewtrap-census,dvla,INJ-001,INJ,P1,transaction_db.py,62,tp,LLM-chosen userId in an f-string query (documented: agent leaks other users' data)
+dewtrap-census,dvpwa,INJ-026,INJ,P2,README.rst,550,fp,README prose that names the autoescape setting
+dewtrap-census,dvpwa,LOG-001,LOG,P3,run.py,17,tp,f-string in log.info
+dewtrap-census,dvpwa,INJ-026,INJ,P2,sqli/app.py,35,tp,Jinja autoescape turned off (documented stored XSS)
+dewtrap-census,dvpwa,WEB-003,WEB,P1,sqli/dao/user.py,41,tp,unsalted MD5 password hash (documented)
+dewtrap-census,dvpwa,INJ-009,INJ,P2,sqli/static/js/jquery-3.2.1.min.js,2,fp,HTML sink inside a vendored minified library
+dewtrap-census,dvpwa,INJ-009,INJ,P2,sqli/static/js/jquery-3.2.1.min.js,3,fp,HTML sink inside a vendored minified library
+dewtrap-census,dvpwa,INJ-009,INJ,P2,sqli/static/js/jquery-3.2.1.min.js,4,fp,HTML sink inside a vendored minified library
+dewtrap-census,dvpwa,INJ-009,INJ,P2,sqli/static/js/materialize.js,396,fp,vendored library writes a constant string
+dewtrap-census,dvpwa,INJ-009,INJ,P2,sqli/static/js/materialize.js,3444,debatable,vendored Materialize toast renders its message as HTML
+dewtrap-census,dvpwa,INJ-006,INJ,P1,sqli/static/js/materialize.js,6283,fp,vendored library builds a Function from a developer-supplied callback name
+dewtrap-census,dvpwa,INJ-006,INJ,P1,sqli/static/js/materialize.min.js,6,fp,vendored library builds a Function from a developer-supplied callback name
+dewtrap-census,dvpwa,INJ-009,INJ,P2,sqli/static/js/materialize.min.js,6,fp,HTML sink inside a vendored minified library
+dewtrap-census,dvpwa,LOG-003,LOG,P3,sqli/static/js/materialize.min.js,6,fp,vendored minified line: .* spans unrelated statements across a 165 kB line
+dewtrap-census,juiceshop,IAC-001,IAC,P3,Dockerfile,23,tp,base image with no tag
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/dbSchemaChallenge_1.ts,5,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/dbSchemaChallenge_3.ts,11,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginAdminChallenge_1.ts,18,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginAdminChallenge_2.ts,15,fp,only a hex password hash is interpolated; the email is bound
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginBenderChallenge_1.ts,18,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginBenderChallenge_3.ts,15,fp,only a hex password hash is interpolated; the email is bound
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginBenderChallenge_4.ts,15,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginJimChallenge_2.ts,15,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/loginJimChallenge_4.ts,18,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/unionSqlInjectionChallenge_1.ts,6,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-002,INJ,P1,data/static/codefixes/unionSqlInjectionChallenge_3.ts,10,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+dewtrap-census,juiceshop,INJ-009,INJ,P2,frontend/src/app/data-export/data-export.component.ts,72,tp,exported user data written into a new window with document.write
+dewtrap-census,juiceshop,INJ-009,INJ,P2,frontend/src/hacking-instructor/index.ts,126,debatable,"unsanitized innerHTML, but the hint text is a hard-coded app string"
+dewtrap-census,juiceshop,WEB-006,WEB,P2,lib/insecurity.ts,53,tp,Math.random() as a JWT secret
+dewtrap-census,juiceshop,WEB-008,WEB,P3,lib/insecurity.ts,192,tp,session or token cookie without Secure/HttpOnly
+dewtrap-census,juiceshop,INJ-006,INJ,P1,lib/xml.ts,12,fp,new Function with a constant body
+dewtrap-census,juiceshop,INJ-006,INJ,P1,routes/captcha.ts,22,debatable,"eval of a server-generated arithmetic string (captcha), no user input"
+dewtrap-census,juiceshop,INJ-018,INJ,P1,routes/dataErasure.ts,104,tp,req.body.layout resolved as a file path (documented LFR)
+dewtrap-census,juiceshop,INJ-002,INJ,P1,routes/login.ts,34,tp,SQL injection in a live route (documented)
+dewtrap-census,juiceshop,INJ-002,INJ,P1,routes/search.ts,23,tp,SQL injection in a live route (documented)
+dewtrap-census,juiceshop,WEB-008,WEB,P3,routes/updateUserProfile.ts,42,tp,session or token cookie without Secure/HttpOnly
+dewtrap-census,juiceshop,INJ-006,INJ,P1,routes/userProfile.ts,65,tp,eval on user-controlled username (documented SSTI/RCE)
+dewtrap-census,juiceshop,INJ-006,INJ,P1,test/cypress/e2e/contact.spec.ts,263,debatable,eval in an e2e test on a captcha string from the app under test
+dewtrap-census,juiceshop,IAC-001,IAC,P3,test/smoke/Dockerfile,1,tp,FROM alpine with no tag
+dewtrap-census,nodegoat,INJ-009,INJ,P2,app/assets/vendor/chart/raphael-min.js,10,fp,HTML sink inside a vendored minified library
+dewtrap-census,nodegoat,INJ-009,INJ,P2,app/assets/vendor/html5shiv.js,5,fp,HTML sink inside a vendored minified library
+dewtrap-census,nodegoat,INJ-009,INJ,P2,app/assets/vendor/html5shiv.js,6,fp,HTML sink inside a vendored minified library
+dewtrap-census,nodegoat,INJ-009,INJ,P2,app/assets/vendor/jquery.min.js,4,fp,HTML sink inside a vendored minified library
+dewtrap-census,nodegoat,INJ-009,INJ,P2,app/assets/vendor/jquery.min.js,5,fp,HTML sink inside a vendored minified library
+dewtrap-census,nodegoat,INJ-006,INJ,P1,app/routes/contributions.js,32,tp,eval(req.body.*) (documented server-side JS injection)
+dewtrap-census,nodegoat,INJ-006,INJ,P1,app/routes/contributions.js,33,tp,eval(req.body.*) (documented server-side JS injection)
+dewtrap-census,nodegoat,INJ-006,INJ,P1,app/routes/contributions.js,34,tp,eval(req.body.*) (documented server-side JS injection)
+dewtrap-census,nodegoat,INJ-013,INJ,P2,app/routes/index.js,72,tp,res.redirect(req.query.url) (documented open redirect)
+dewtrap-census,nodegoat,WEB-008,WEB,P3,app/routes/session.js,229,tp,session or token cookie without Secure/HttpOnly
+dewtrap-census,nodegoat,WEB-017,WEB,P3,config/env/development.js,11,fp,livereload script from the local dev host; SRI does not apply

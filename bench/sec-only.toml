@@ -1,0 +1,3 @@
+# dewtrap restricted to its secret rules, for the secrets-only comparison.
+[rules]
+enable_only = ["SEC"]
