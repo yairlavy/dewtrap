@@ -372,9 +372,18 @@ paths / git diff ──> walk (ignore crate, no symlinks, ≤1 MiB, no binaries)
 
 Rules are line-level regexes today. The [design doc](https://claude.ai/artifact/BZZZCkEtRqtmSALdM6hsLh) plans tree-sitter parsing, intra-file taint, cross-file summaries, an LSP server and an MCP server on the same core.
 
+## Benchmarks
+
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md), reproducible with `bench/` (measured 2026-12-06 on 2 cores):
+
+- 0.07–1.0 s per repository, from Express to Grafana (25k files): about 500–1,200× faster than Semgrep CE on the same languages. Semgrep does deeper analysis, so this is not like for like.
+- On five intentionally vulnerable apps, 43% of a random sample of findings were true positives (Semgrep with semgrep-rules: 40%), and 78% of security-rule findings outside copied-in libraries.
+- It found 11 of 25 documented vulnerabilities in the classes it covers, as many as Semgrep but different ones; the page lists every miss and why.
+
 ## Docs
 
 - [Documentation site](https://yairlavy.github.io/dewtrap/): installation, usage, integrations, the security model, and a page for every rule
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): speed, precision and recall, with the scripts to reproduce them
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test, branches, commits, PRs
 - [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md): Rust standards for this repo
 - [docs/BRANCHING.md](docs/BRANCHING.md): trunk-based flow and branch protection

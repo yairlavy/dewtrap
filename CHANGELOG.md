@@ -24,6 +24,7 @@ First public release: a fast, fully local security and code-quality scanner for 
 - **Install**: release binaries for Linux, macOS and Windows on x86_64 and ARM64, each with a SHA-256 checksum and a signed build-provenance attestation; `install.sh` and `install.ps1` pick the right one and verify it.
 - **Packages**: each release also publishes a minimal Docker image (`ghcr.io/yairlavy/dewtrap`, multi-arch, non-root, with provenance and SBOM), Python wheels on PyPI (`pipx install dewtrap`) and the crate on crates.io, all through OIDC Trusted Publishing; a Homebrew formula and its update script are in `packaging/homebrew/`.
 - **Coding-agent plugins** for Claude Code (`/plugin install dewtrap --marketplace yairlavy/dewtrap`), Codex (`codex plugin marketplace add yairlavy/dewtrap`) and Gemini CLI (`gemini extensions install https://github.com/yairlavy/dewtrap`), sharing one set of skills to scan, fix, set up and review.
+- **Benchmarks** (`docs/BENCHMARKS.md`, `bench/`): speed against Semgrep CE, detect-secrets and zizmor on four repositories, and precision with confidence intervals and recall on five intentionally vulnerable apps.
 - **Quality gates for dewtrap itself**: CI on Linux, macOS and Windows, property tests, cargo-fuzz targets with a nightly fuzz run, a 95% line-coverage gate, weekly mutation testing, cargo-deny, zizmor, gitleaks and CodeQL (Actions and Rust), OpenSSF Scorecard, and a hostile-repository test suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`).
 
 ### Security
