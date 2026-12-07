@@ -1,0 +1,10 @@
+# name	group	repository	commit
+lc	speed	https://github.com/langchain-ai/langchain	f5f987f681596dd543275cf8a085c187b9a9d6a2
+curl	speed	https://github.com/curl/curl	f0214165217bb936c080db449878bbd0ec42acb4
+express	speed	https://github.com/expressjs/express	43fca52d28a422c8be48fd489cbd4f2d6152bab6
+grafana	speed	https://github.com/grafana/grafana	d28dadec16db3223ea21912dd65f43d297653d5d
+nodegoat	vuln	https://github.com/OWASP/NodeGoat	c5cb68a7084e4ae7dcc60e6a98768720a81841e8
+juiceshop	vuln	https://github.com/juice-shop/juice-shop	bbcf269708853b5b0456566e66f812e9104117cc
+dvpwa	vuln	https://github.com/anxolerd/dvpwa	4a8f4a43fafcc1b304f1b97d0f0a8dea755a7756
+dvla	vuln	https://github.com/WithSecureLabs/damn-vulnerable-llm-agent	c0cf9a14adad76e9d6a53c41741f625334bd9971
+dvcp	vuln	https://github.com/hardik05/Damn_Vulnerable_C_Program	8dcbd202887f587783952a320a2301de701be529

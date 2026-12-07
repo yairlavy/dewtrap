@@ -1,0 +1,32 @@
+id,app,file,first_line,last_line,class,dewtrap_rules_claiming_class,documented_by
+ng-sjsi,nodegoat,app/routes/contributions.js,32,34,server-side JS injection (eval),INJ-006,app/views/tutorial/a1.html
+ng-redirect,nodegoat,app/routes/index.js,72,72,open redirect,INJ-013,app/views/tutorial/a10.html
+ng-cookie,nodegoat,server.js,95,98,session cookie without Secure,WEB-008,app/views/tutorial/a2.html
+ng-cookie,nodegoat,app/routes/session.js,229,229,session cookie without Secure,WEB-008,app/views/tutorial/a2.html
+ng-xss,nodegoat,server.js,135,138,template autoescape off (stored XSS),INJ-026,app/views/tutorial/a3.html
+ng-ssrf,nodegoat,app/routes/research.js,15,16,SSRF (URL from the request),INJ-011,app/views/tutorial/ssrf.html
+js-sqli-login,juiceshop,routes/login.ts,34,34,SQL injection,INJ-002,vuln-code-snippet loginAdminChallenge
+js-sqli-search,juiceshop,routes/search.ts,23,23,SQL injection,INJ-002,vuln-code-snippet unionSqlInjectionChallenge
+js-iac-key,juiceshop,terraform/networking.tf,171,171,private key in source,SEC-002,vuln-code-snippet iacLeakedKeyChallenge
+js-iac-key,juiceshop,infrastructure/terraform/networking.tf,171,171,private key in source,SEC-002,vuln-code-snippet iacLeakedKeyChallenge
+js-ssti,juiceshop,routes/userProfile.ts,65,65,eval of user data (SSTI/RCE),INJ-006,routes/userProfile.ts usernameXssChallenge
+js-lfr,juiceshop,routes/dataErasure.ts,104,104,file path from the request (LFR),INJ-018,routes/dataErasure.ts lfrChallenge
+js-xss-local,juiceshop,frontend/src/app/search-result/search-result.component.ts,146,146,sanitizer bypass on a query param (DOM XSS),INJ-026,vuln-code-snippet localXssChallenge
+js-xss-restful,juiceshop,frontend/src/app/search-result/search-result.component.ts,113,113,sanitizer bypass on stored data (XSS),INJ-026,vuln-code-snippet restfulXssChallenge
+js-redirect,juiceshop,routes/redirect.ts,18,18,open redirect,INJ-013,vuln-code-snippet redirectChallenge
+js-redirect,juiceshop,lib/insecurity.ts,136,136,open redirect,INJ-013,vuln-code-snippet redirectChallenge
+js-md5,juiceshop,lib/insecurity.ts,41,41,password hashed with MD5,WEB-003,vuln-code-snippet weakPasswordChallenge
+js-md5,juiceshop,models/user.ts,73,73,password hashed with MD5,WEB-003,vuln-code-snippet weakPasswordChallenge
+js-massassign,juiceshop,server.ts,548,548,mass assignment of role on register,WEB-009,vuln-code-snippet registerAdminChallenge
+js-rce-vm,juiceshop,routes/b2bOrder.ts,21,23,Node vm used as a sandbox (RCE),SYS-009,routes/b2bOrder.ts rceChallenge
+js-xxe,juiceshop,lib/xml.ts,35,38,XML parser resolves external entities (XXE),INJ-014,routes/fileUpload.ts xxeFileDisclosureChallenge
+js-traversal,juiceshop,routes/fileServer.ts,32,32,file path from the request (poison null byte),INJ-011,routes/fileServer.ts forgottenDevBackupChallenge
+pw-sqli,dvpwa,sqli/dao/student.py,42,45,SQL injection,INJ-001 INJ-027,README.rst SQL Injection
+pw-xss,dvpwa,sqli/app.py,35,35,template autoescape off (stored XSS),INJ-026,README.rst Stored XSS
+pw-md5,dvpwa,sqli/dao/user.py,41,41,password hashed with MD5,WEB-003,README.rst Bad choice for storing passwords
+pw-cookie,dvpwa,sqli/middlewares.py,20,20,session cookie with httponly=False,WEB-008,README.rst Insecure session cookie
+pw-debug,dvpwa,sqli/app.py,24,24,debug mode enabled,WEB-002,README.rst Information disclosure
+la-sqli,dvla,transaction_db.py,62,62,SQL injection via an LLM-chosen tool argument,INJ-001 LLM-002,README.md
+cp-heap,dvcp,linux/imgRead.c,58,58,copy bound taken from the source (heap overflow),MEM-007,inline comment "heap buffer overflow"
+cp-heap,dvcp,linux/imgRead.c,79,79,copy bound taken from the source (heap overflow),MEM-007,inline comment "heap buffer overflow"
+cp-heap,dvcp,linux/imgRead.c,87,87,copy bound taken from the source (heap overflow),MEM-007,inline comment "heap buffer overflow"

@@ -1,0 +1,101 @@
+tool,app,rule,family,severity,file,line,label,note
+semgrep,dvcp,github-actions-mutable-action-tag,CWE-1357,WARNING,.github/workflows/codeql.yml,59,tp,"tag ref, not a SHA"
+semgrep,dvcp,use-after-free,CWE-416,WARNING,dvcp.c,67,tp,documented double free or use after free (the same program copied under linux/ and libAFL/)
+semgrep,dvcp,double-free,CWE-415,ERROR,libAFL/damn_vulnerable_c_program_git/imgRead.c,56,tp,documented double free or use after free (the same program copied under linux/ and libAFL/)
+semgrep,dvcp,use-after-free,CWE-416,WARNING,libAFL/damn_vulnerable_c_program_shmem/imgRead.c,61,tp,documented double free or use after free (the same program copied under linux/ and libAFL/)
+semgrep,dvcp,double-free,CWE-415,ERROR,linux/Damn_Vulnerable_C_lib/imgReadlib.c,62,tp,documented double free or use after free (the same program copied under linux/ and libAFL/)
+semgrep,dvcp,use-after-free,CWE-416,WARNING,linux/imgRead_socket.c,111,tp,documented double free or use after free (the same program copied under linux/ and libAFL/)
+semgrep,dvla,missing-no-install-recommends,best-practice,INFO,Dockerfile,5,tp,apt-get install without --no-install-recommends (hygiene)
+semgrep,dvla,detect-generic-ai-oai,maintainability,INFO,README.md,35,tp,"""AI usage detected"" inventory finding (informational)"
+semgrep,dvla,detect-generic-ai-oai,maintainability,INFO,llm-config.yaml,3,tp,"""AI usage detected"" inventory finding (informational)"
+semgrep,dvla,detect-generic-ai-oai,maintainability,INFO,llm-config.yaml,6,tp,"""AI usage detected"" inventory finding (informational)"
+semgrep,dvla,detect-langchain,maintainability,INFO,main.py,5,tp,"""AI usage detected"" inventory finding (informational)"
+semgrep,dvla,detect-langchain,maintainability,INFO,main.py,10,tp,"""AI usage detected"" inventory finding (informational)"
+semgrep,dvla,sqlalchemy-execute-raw-query,CWE-89,ERROR,transaction_db.py,62,tp,LLM-chosen userId in an f-string query
+semgrep,dvla,formatted-sql-query,CWE-89,WARNING,transaction_db.py,76,tp,LLM-chosen userId in an f-string query
+semgrep,dvpwa,no-new-privileges,CWE-732,WARNING,docker-compose.yml,14,tp,compose hardening setting missing
+semgrep,dvpwa,sqlalchemy-execute-raw-query,CWE-89,ERROR,sqli/dao/student.py,45,tp,"documented SQL injection, query string built on the previous lines"
+semgrep,dvpwa,insecure-hash-algorithm-md5,CWE-327,WARNING,sqli/dao/user.py,41,tp,unsalted MD5 password hash (documented)
+semgrep,dvpwa,detect-non-literal-regexp,CWE-1333,WARNING,sqli/static/js/materialize.js,565,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,unsafe-dynamic-method,CWE-94,WARNING,sqli/static/js/materialize.js,583,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,i18next-key-format,portability,WARNING,sqli/static/js/materialize.js,608,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,i18next-key-format,portability,WARNING,sqli/static/js/materialize.js,608,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,useless-assignment,correctness,INFO,sqli/static/js/materialize.js,1184,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,1981,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,unsafe-dynamic-method,CWE-94,WARNING,sqli/static/js/materialize.js,2221,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-method,CWE-79,WARNING,sqli/static/js/materialize.js,3888,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-method,CWE-79,WARNING,sqli/static/js/materialize.js,4033,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4227,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4232,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4268,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4286,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4293,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,prohibit-jquery-html,CWE-79,WARNING,sqli/static/js/materialize.js,4566,debatable,vendored Materialize: DOM value re-inserted as HTML (self-XSS at most)
+semgrep,dvpwa,jquery-insecure-method,CWE-79,WARNING,sqli/static/js/materialize.js,4673,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4867,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4872,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,4872,debatable,vendored Materialize: DOM value re-inserted as HTML (self-XSS at most)
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5437,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5452,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5600,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5618,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5646,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5660,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,5674,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,6100,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,6138,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,6392,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,7014,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,8648,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,prohibit-jquery-html,CWE-79,WARNING,sqli/static/js/materialize.js,8938,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,prohibit-jquery-html,CWE-79,WARNING,sqli/static/js/materialize.js,9239,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-method,CWE-79,WARNING,sqli/static/js/materialize.js,9386,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-selector,CWE-79,WARNING,sqli/static/js/materialize.js,9627,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,dvpwa,jquery-insecure-method,CWE-79,WARNING,sqli/static/js/materialize.js,9840,fp,"vendored Materialize: library internals, data is not user-controlled"
+semgrep,juiceshop,github-actions-mutable-action-tag,CWE-1357,WARNING,.github/workflows/codeql-analysis.yml,34,tp,"tag ref, not a SHA"
+semgrep,juiceshop,run-shell-injection,CWE-78,ERROR,.github/workflows/update-challenges-ebook.yml,28,debatable,github.ref_name in run: on a push-only workflow
+semgrep,juiceshop,dockerfile-source-not-pinned,best-practice,INFO,Dockerfile,1,tp,FROM not pinned to a digest (hardening)
+semgrep,juiceshop,sequelize-raw-query,CWE-89,WARNING,data/static/codefixes/dbSchemaChallenge_3.ts,11,tp,"request value in a SQL string (codefixes snippet, vulnerable by design)"
+semgrep,juiceshop,missing-alb-drop-http-headers,best-practice,WARNING,data/static/codefixes/iacLeakedKeyChallenge_1.tf,121,tp,Terraform hardening setting missing
+semgrep,juiceshop,aws-ec2-security-group-allows-public-ingress,CWE-1220,WARNING,data/static/codefixes/iacLeakedKeyChallenge_2.tf,74,debatable,public ingress or public IP on an intentionally public load balancer or subnet
+semgrep,juiceshop,missing-aws-lb-deletion-protection,best-practice,WARNING,data/static/codefixes/iacLeakedKeyChallenge_2.tf,121,tp,Terraform hardening setting missing
+semgrep,juiceshop,aws-ec2-security-group-allows-public-ingress,CWE-1220,WARNING,data/static/codefixes/iacLeakedKeyChallenge_3_correct.tf,74,debatable,public ingress or public IP on an intentionally public load balancer or subnet
+semgrep,juiceshop,aws-ec2-security-group-rule-missing-description,CWE-223,INFO,data/static/codefixes/iacLeakedKeyChallenge_3_correct.tf,222,tp,Terraform hardening setting missing
+semgrep,juiceshop,no-replaceall,correctness,WARNING,data/static/codefixes/restfulXssChallenge_2.ts,48,debatable,replaceAll portability note; the app targets modern browsers
+semgrep,juiceshop,html-in-template-string,CWE-116,WARNING,frontend/src/app/administration/administration.component.ts,74,tp,user email interpolated into HTML passed to bypassSecurityTrustHtml (documented persisted XSS)
+semgrep,juiceshop,generic-api-key,CWE-798,INFO,frontend/src/app/manage-passkeys/manage-passkeys.component.spec.ts,16,debatable,UUID constant in a test file named like a password
+semgrep,juiceshop,generic-api-key,CWE-798,INFO,frontend/src/app/product-details/product-details.component.spec.ts,317,fp,generic-api-key on a review fixture line with no secret
+semgrep,juiceshop,generic-api-key,CWE-798,INFO,frontend/src/app/product-details/product-details.component.spec.ts,349,fp,generic-api-key on a review fixture line with no secret
+semgrep,juiceshop,generic-api-key,CWE-798,INFO,frontend/src/app/product-details/product-details.component.spec.ts,350,fp,generic-api-key on a review fixture line with no secret
+semgrep,juiceshop,insecure-innerhtml,CWE-79,ERROR,frontend/src/hacking-instructor/index.ts,126,debatable,"unsanitized innerHTML, but the hint text is a hard-coded app string"
+semgrep,juiceshop,remove-package-cache,best-practice,WARNING,infrastructure/Dockerfile,2,fp,apt cache is removed two lines later in the same RUN
+semgrep,juiceshop,aws-subnet-has-public-ip-address,CWE-1220,WARNING,infrastructure/terraform/networking.tf,18,debatable,public ingress or public IP on an intentionally public load balancer or subnet
+semgrep,juiceshop,aws-ec2-security-group-rule-missing-description,CWE-223,INFO,infrastructure/terraform/networking.tf,63,tp,Terraform hardening setting missing
+semgrep,juiceshop,aws-elb-access-logs-not-enabled,CWE-326,WARNING,infrastructure/terraform/networking.tf,122,tp,Terraform hardening setting missing
+semgrep,juiceshop,missing-aws-lb-deletion-protection,best-practice,WARNING,infrastructure/terraform/networking.tf,122,tp,Terraform hardening setting missing
+semgrep,juiceshop,html-in-template-string,CWE-116,WARNING,lib/startup/customizeApplication.ts,90,fp,"HTML template with a trusted config value, or a string comparison only"
+semgrep,juiceshop,missing-template-string-indicator,correctness,INFO,lib/startup/validateConfig.ts,108,fp,missing-template-string-indicator on object or JSON braces
+semgrep,juiceshop,detect-vercel-ai,maintainability,INFO,routes/chat.ts,8,tp,"""AI usage detected"" inventory finding (informational)"
+semgrep,juiceshop,missing-template-string-indicator,correctness,INFO,routes/chat.ts,219,fp,missing-template-string-indicator on object or JSON braces
+semgrep,juiceshop,missing-template-string-indicator,correctness,INFO,routes/chat.ts,229,fp,missing-template-string-indicator on object or JSON braces
+semgrep,juiceshop,missing-template-string-indicator,correctness,INFO,routes/chat.ts,230,fp,missing-template-string-indicator on object or JSON braces
+semgrep,juiceshop,missing-template-string-indicator,correctness,INFO,routes/chat.ts,230,fp,missing-template-string-indicator on object or JSON braces
+semgrep,juiceshop,express-res-sendfile,CWE-73,WARNING,routes/logfileServer.ts,14,debatable,sendFile on a request param guarded against slashes; serves logs by design
+semgrep,juiceshop,unknown-value-in-redirect,CWE-601,WARNING,routes/redirect.ts,18,tp,"redirect to the request's ""to"" parameter (documented open redirect)"
+semgrep,juiceshop,html-in-template-string,CWE-116,WARNING,routes/verify.ts,227,fp,"HTML template with a trusted config value, or a string comparison only"
+semgrep,juiceshop,express-check-directory-listing,CWE-548,WARNING,server.ts,292,tp,directory listing enabled (documented)
+semgrep,juiceshop,express-check-directory-listing,CWE-548,WARNING,server.ts,304,tp,directory listing enabled (documented)
+semgrep,juiceshop,aws-subnet-has-public-ip-address,CWE-1220,WARNING,terraform/networking.tf,18,debatable,public ingress or public IP on an intentionally public load balancer or subnet
+semgrep,juiceshop,aws-ec2-security-group-allows-public-ingress,CWE-1220,WARNING,terraform/networking.tf,68,debatable,public ingress or public IP on an intentionally public load balancer or subnet
+semgrep,juiceshop,unquoted-attribute-var,CWE-79,WARNING,views/dataErasureForm.hbs,38,tp,unquoted Handlebars attribute value
+semgrep,nodegoat,github-actions-mutable-action-tag,CWE-1357,WARNING,.github/workflows/e2e-test.yml,16,tp,"tag ref, not a SHA"
+semgrep,nodegoat,dockerfile-source-not-pinned,best-practice,INFO,Dockerfile,7,tp,FROM not pinned to a digest (hardening)
+semgrep,nodegoat,use-absolute-workdir,best-practice,WARNING,Dockerfile,12,fp,"rule misfire: WORKDIR is absolute through ENV, or a single const reported as reassigned"
+semgrep,nodegoat,code-string-concat,CWE-95,ERROR,app/routes/contributions.js,32,tp,eval(req.body.*) (documented server-side JS injection)
+semgrep,nodegoat,code-string-concat,CWE-95,ERROR,app/routes/contributions.js,33,tp,eval(req.body.*) (documented server-side JS injection)
+semgrep,nodegoat,useless-assignment,correctness,INFO,artifacts/db-reset.js,9,fp,"rule misfire: WORKDIR is absolute through ENV, or a single const reported as reassigned"
+semgrep,nodegoat,detected-bcrypt-hash,CWE-798,ERROR,artifacts/db-reset.js,36,debatable,commented-out bcrypt hash in a seed script
+semgrep,nodegoat,writable-filesystem-service,CWE-732,WARNING,docker-compose.yml,13,tp,compose hardening setting missing
+semgrep,nodegoat,express-check-csurf-middleware-usage,CWE-352,INFO,server.js,15,tp,no CSRF middleware (documented)
+semgrep,nodegoat,express-cookie-session-no-domain,CWE-522,WARNING,server.js,78,tp,session cookie without domain or expiry (hardening)
+semgrep,nodegoat,express-cookie-session-no-expires,CWE-522,WARNING,server.js,78,tp,session cookie without domain or expiry (hardening)
