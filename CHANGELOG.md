@@ -31,6 +31,7 @@ First public release: a fast, fully local security and code-quality scanner for 
 
 dewtrap treats everything in a scanned repository as hostile. Hardening done before the first release, mostly found by the hostile-repo suite and fuzzing:
 
+- A file left out of a scan (over 1 MiB, or unreadable) is named on stderr instead of reading as clean, so padding a file past the cap no longer hides a secret without a word; a path that does not exist exits 2 instead of scanning nothing.
 - A scanned repo's local git config (`core.fsmonitor`, textconv) can no longer make dewtrap run commands.
 - In `--diff` mode the config is read from the base commit, so a pull request cannot add a `.dewtrap.toml` that turns rules off.
 - A `--diff` value starting with `-` is refused with exit code 2 instead of reaching git as an option (`--diff=--output=FILE` created a file).

@@ -321,6 +321,64 @@ fn diff_ref_that_looks_like_an_option_is_rejected() {
 }
 
 #[test]
+fn a_missing_path_is_an_error_not_a_clean_scan() {
+    let dir = repo("missing-path");
+    let out = dewtrap(&dir, &["scan", "no-such-dir"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("cannot scan") && stderr.contains("no-such-dir"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn files_left_out_are_reported_not_silently_clean() {
+    let dir = repo("not-scanned");
+    // A secret padded past the size cap must not read as a clean file, in either mode.
+    let big = format!(
+        "{}\n{}",
+        "x = 1\n".repeat(200_000),
+        concat!("aws_key = \"AKIA", "IOSFODNN7EXAMPLE\"")
+    );
+    std::fs::write(dir.join("big.py"), &big).unwrap();
+    let out = dewtrap(&dir, &["scan", ".", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not scanned: big.py: larger than 1 MiB"),
+        "{stderr}"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout stays JSON");
+    assert!(json["findings"].as_array().unwrap().is_empty());
+
+    git(&dir, &["add", "."]);
+    let out = dewtrap(&dir, &["scan", "--staged"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not scanned: big.py: larger than 1 MiB"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skipped_file_name_cannot_carry_terminal_escapes() {
+    let dir = repo("not-scanned-escape");
+    let name = "evil\u{1b}]0;pwned\u{7}.py";
+    if std::fs::write(dir.join(name), "x = 1\n".repeat(200_000)).is_err() {
+        return; // the file system refuses the name
+    }
+    let out = dewtrap(&dir, &["scan", "."]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("not scanned"), "{stderr}");
+    assert!(
+        !stderr.contains('\u{1b}') && !stderr.contains('\u{7}'),
+        "{stderr:?}"
+    );
+}
+
+#[test]
 fn git_errors_cannot_carry_terminal_escapes() {
     let dir = repo("diff-escape");
     std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();

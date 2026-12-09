@@ -132,6 +132,10 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
         // cat-file is plumbing: raw blob bytes, never a textconv filter.
         let bytes = git(root, &["cat-file", "blob", &spec])
             .with_context(|| format!("cannot read {} from git", printable(&spec)))?;
+        if bytes.len() > MAX_FILE_BYTES {
+            scan::warn_not_scanned(&path, "larger than 1 MiB");
+            continue;
+        }
         out.extend(scan::from_bytes(path, &bytes, Some(added)));
     }
     Ok(out)
@@ -273,6 +277,7 @@ fn added_source(
         next += 1;
     }
     if text.len() > MAX_FILE_BYTES {
+        scan::warn_not_scanned(&format!("{path} ({commit})"), "larger than 1 MiB");
         return None;
     }
     // A short UTF-16 line has too few NULs to look binary, and its BOM is lost to lossy decoding.
@@ -282,6 +287,10 @@ fn added_source(
         return Some(src);
     }
     let bytes = git(root, &["cat-file", "blob", &format!("{commit}:{path}")]).ok()?;
+    if bytes.len() > MAX_FILE_BYTES {
+        scan::warn_not_scanned(&format!("{path} ({commit})"), "larger than 1 MiB");
+        return None;
+    }
     scan::from_bytes(path, &bytes, Some(ranges))
 }
 
