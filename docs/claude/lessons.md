@@ -36,8 +36,8 @@ I branched from a local `origin/main` that was not fetched after a rebase-merge,
 
 ## Verifying work
 
-**L10. A compile error went unnoticed because I filtered test output for `FAILED|panicked` only (PR #21).**
-*Rule:* check the exit code, or grep for `^error|FAILED|panicked`.
+**L10. A compile error went unnoticed because I filtered test output for `FAILED|panicked` only (PR #21); again on Dec 9, `cmd | tail -1; echo $?` printed the exit code of `tail`, not of dewtrap.**
+*Rule:* check the exit code of the command itself (no pipe, or `${PIPESTATUS[0]}`), or grep for `^error|FAILED|panicked`.
 
 **L11. The first rule set produced 122 P1 findings on LangChain, mostly false positives.**
 *Rule:* every new or changed rule is run on the benchmark repos (LangChain, curl, Express) for time and hits before its PR, and a sample of hits is read by hand.

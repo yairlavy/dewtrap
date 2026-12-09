@@ -28,9 +28,9 @@ Rules for writing code in this repo, each learned from a bug, a review or a meas
 7. **Return only the message and line number from a TOML parse error, never the error's source excerpt.**
    Why: the excerpt echoes the content of a hostile file into the terminal and CI logs.
    From: 49b7d46 (#17).
-8. **A bad file in the scanned repo is skipped (`None` from `scan::load`/`from_bytes`). Only a broken tool setup (bad config, git failure, an unwritable `-o`) returns an error.**
-   Why: one unreadable or binary file must not stop a scan of 3,000 files, but a bad config must stop it (exit 2), never quietly scan with defaults.
-   From: d07e3f9 (#1), 49b7d46 (#17).
+8. **A bad file in the scanned repo is skipped (`None` from `scan::load`/`from_bytes`), with `scan::warn_not_scanned` on stderr when it was unreadable or over the cap (binary files are skipped by design, without a word). A path that does not exist, and a broken tool setup (bad config, git failure, an unwritable `-o`), return an error.**
+   Why: one unreadable file must not stop a scan of 3,000 files, but a skip must never read as a clean file: padding a file past 1 MiB hid a secret, and a mistyped path scanned nothing and exited 0.
+   From: d07e3f9 (#1), 49b7d46 (#17), the review against rust-anything's pitfalls (Dec 9).
 
 ## git and subprocesses
 
@@ -127,3 +127,23 @@ Rules for writing code in this repo, each learned from a bug, a review or a meas
 35. **Turning off or lowering a P0 rule must always warn, on stderr and in JSON `config_warnings`. Refuse a discovered config that is a symlink.**
     Why: the config comes from the scanned repo, so it's hostile input and can't be allowed to weaken a scan silently.
     From: 49b7d46 (#17).
+
+## Checks that fail closed
+
+Distilled from [rust-anything](https://github.com/erkamyaman/rust-anything)'s `docs/pitfalls.md` and its 16-auditor review (`docs/audit/`), a Rust tool whose mistakes were mostly checks that said "pass" when they could not run. Each rule below was checked against dewtrap on Dec 9.
+
+36. **A check that cannot run must not read as a pass.** A missing input (path, baseline, config) is an error; a file left out is a warning that names it; "nothing to compare" is printed as such. Test the negative case: a test for "0 findings" also asserts there was something to scan.
+    Why: rust-anything's `gate` passed after its recording was deleted, and dewtrap scanned a mistyped path as clean.
+37. **A guard is finished only when you have watched its test fail without it.** Stash the fix (`git stash push -- src/`), run the new test, see it red, then restore.
+    Why: tests written after the fix often pass for another reason (rust-anything: "a planted bug can be refused for the wrong reason").
+38. **One decision, one function.** When two places decide the same thing (what is binary, what a rule ID looks like, how a path is shown), both call one function; never a copy of its rules.
+    Why: rust-anything's `analyze` kept its own copy of `bridge`'s rules and suggested units `bridge` refused.
+39. **Fix a bug where the value is made, not in one reader of it.** An unescaped path is fixed where paths are formatted for output, so every format gets it.
+40. **A detector built from a list of known forms is silent on the next form.** For each new rule, write in the PR which forms it does not cover, and give a `bad` example for the nearest variant (another quote type, another spelling of the call, the call split over two lines).
+    Why: five reviews in a row each found the next form; the benchmark found the same in INJ-026, WEB-008 and MEM-007.
+41. **Judge a run by its exit status, never by filtered output.** `cmd | tail` and `cmd | grep` report the pipe's last exit code; use `${PIPESTATUS[0]}` or run without the pipe. A `cargo test <filter>` that matches nothing is green: check the "N passed" count.
+    Why: L10 happened again on Dec 9 (`| tail -1; echo $?` printed 0 for runs that exited 2).
+42. **Assert on structure and on absence.** Parse JSON instead of matching substrings, and assert that the bad thing is missing (no ESC byte, no second workflow command), not only that the good thing is present. A test pinned by a substring passes after a rename.
+43. **Escape hatches are bounded and visible.** Suppressions need a reason and may expire, baselines are explicit files, and nothing that weakens a scan (a P0 turned off, a file skipped) is silent.
+44. **Every number in the docs is measured**, with what was run, on what machine, and the date; time on a quiet machine or say it was loaded.
+

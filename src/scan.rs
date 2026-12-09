@@ -265,17 +265,33 @@ pub fn fingerprint(rule_id: &str, path: &str, line: &str) -> String {
     format!("{h:016x}")
 }
 
-/// Reads a file for scanning; `None` for binary, oversized or unreadable files.
+/// Reads a file for scanning; `None` for binary, oversized or unreadable files (the last two
+/// with a warning on stderr).
 pub fn load(path: &std::path::Path, display: String) -> Option<Source> {
     use std::io::Read;
     // Never read past the cap: a huge or sparse file would otherwise be loaded whole into memory.
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_FILE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    if let Err(e) = std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+    {
+        warn_not_scanned(&display, &e.to_string());
+        return None;
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        warn_not_scanned(&display, "larger than 1 MiB");
+        return None;
+    }
     from_bytes(display, &bytes, None)
+}
+
+/// Says on stderr that a file was left out, so a skipped file never reads as a clean one.
+/// Binary files are skipped by design and not reported.
+pub fn warn_not_scanned(path: &str, why: &str) {
+    eprintln!(
+        "dewtrap: warning: not scanned: {}: {}",
+        crate::report::printable(path),
+        crate::report::printable(why)
+    );
 }
 
 /// Decodes file bytes for scanning (UTF-8, UTF-8 with BOM, or UTF-16 with BOM, lossily); `None`

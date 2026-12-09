@@ -242,6 +242,10 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         })?;
         (engine.scan_all(&sources), config)
     } else {
+        // A mistyped path would otherwise scan nothing and report a clean result.
+        for p in &args.paths {
+            std::fs::symlink_metadata(p).with_context(|| format!("cannot scan {p:?}"))?;
+        }
         let start = args.paths.first().map_or(Path::new("."), PathBuf::as_path);
         let config = load_config(args, start)?;
         (engine.scan_all(&walk(&args.paths, config.clone())), config)
@@ -405,7 +409,10 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
         });
     let files: Vec<PathBuf> = b
         .build()
-        .filter_map(Result::ok)
+        .filter_map(|e| {
+            e.map_err(|err| eprintln!("dewtrap: warning: not scanned: {:?}", err.to_string()))
+                .ok()
+        })
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
         .map(ignore::DirEntry::into_path)
         .collect();

@@ -46,6 +46,8 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | A pull request hides a committed secret or allowlists its own leak | gitleaks scans the PR's commits with the base branch's `.gitleaks.toml`; main gets a full-history scan | `security.yml` job `gitleaks` |
 | A workflow or the Action is exploitable (template injection, persisted credentials, excessive permissions) | zizmor 1.33.1 (pinned) fails CI on findings; CodeQL analyzes `actions` and `rust` | `security.yml` jobs `zizmor`, `codeql` |
 | Release channels are hijacked through a long-lived token | PyPI and crates.io publish through OIDC Trusted Publishing scoped to `release.yml` and the `pypi` / `crates-io` environments; ghcr uses the job token; the image digest and PyPI files are attested | `release.yml` jobs `docker`, `pypi`, `crates-io` |
+| A secret is hidden by padding its file past the 1 MiB cap, or a file is unreadable, and the scan reads as clean | Every file left out for size or a read error is named on stderr (`dewtrap: warning: not scanned: ...`), in directory, staged, diff and history modes; the name goes through `printable` | `files_left_out_are_reported_not_silently_clean`, `a_skipped_file_name_cannot_carry_terminal_escapes` |
+| A mistyped path in CI scans nothing and passes | A path given on the command line that does not exist exits 2 | `a_missing_path_is_an_error_not_a_clean_scan` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
