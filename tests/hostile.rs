@@ -468,7 +468,7 @@ fn hostile_file_names_in_directory_mode() {
 
     let sarif: Value =
         serde_json::from_slice(&dewtrap(&dir, &["scan", "--format", "sarif"]).stdout).unwrap();
-    let mut uris: Vec<String> = sarif["runs"][0]["results"]
+    let uris: Vec<String> = sarif["runs"][0]["results"]
         .as_array()
         .unwrap()
         .iter()
@@ -479,6 +479,30 @@ fn hostile_file_names_in_directory_mode() {
                 .to_string()
         })
         .collect();
+    // SARIF wants a URI reference: only unreserved characters and `/`, the rest percent-encoded.
+    for uri in &uris {
+        assert!(
+            uri.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~/%".contains(&b)),
+            "{uri}"
+        );
+    }
+    let decode = |uri: &String| {
+        let mut bytes = Vec::new();
+        let mut rest = uri.as_bytes();
+        while let Some((&b, tail)) = rest.split_first() {
+            if b == b'%' {
+                let hex = std::str::from_utf8(&tail[..2]).unwrap();
+                bytes.push(u8::from_str_radix(hex, 16).unwrap());
+                rest = &tail[2..];
+            } else {
+                bytes.push(b);
+                rest = tail;
+            }
+        }
+        String::from_utf8(bytes).unwrap()
+    };
+    let mut uris: Vec<String> = uris.iter().map(decode).collect();
     uris.sort();
     assert_eq!(uris, want);
 }
