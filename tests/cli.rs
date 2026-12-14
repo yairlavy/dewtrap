@@ -281,7 +281,8 @@ fn a_file_named_like_an_option_is_a_path_after_the_separator() {
         env!("CARGO_MANIFEST_DIR"),
         "/.pre-commit-hooks.yaml"
     ))
-    .unwrap();
+    .unwrap()
+    .replace("\r\n", "\n"); // a Windows checkout may hold CRLF
     assert!(hook.contains("entry: dewtrap scan\n"), "{hook}");
     assert!(hook.contains("\n  args: [\"--\"]"), "{hook}");
 
