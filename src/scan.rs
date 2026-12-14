@@ -166,7 +166,23 @@ impl Engine {
                 });
             }
         }
+        redact_secret_lines(&mut out);
         out
+    }
+}
+
+/// A line that holds a secret is redacted in every finding on it, not only in the secret rule's
+/// own: `get(url, verify=False, headers={"Authorization": "Bearer ghp_..."})` is also a WEB-001
+/// finding, and its snippet printed the token in every report. `findings` are in line order.
+fn redact_secret_lines(findings: &mut [Finding]) {
+    let secret = |f: &Finding| RULES.iter().any(|r| r.id == f.rule_id && r.is_secret());
+    for line in findings.chunk_by_mut(|a, b| a.line == b.line) {
+        if let Some(redacted) = line.iter().find(|f| secret(f)).map(|f| f.snippet.clone()) {
+            for f in line {
+                f.snippet.clone_from(&redacted);
+                f.span = None;
+            }
+        }
     }
 }
 
@@ -450,6 +466,33 @@ mod tests {
         let line = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"");
         let f = Engine::new().scan(&src("a.py", line));
         assert!(!f[0].snippet.contains("Q3XB4ZC7"), "{}", f[0].snippet);
+    }
+
+    #[test]
+    fn a_secret_is_redacted_in_every_finding_on_its_line() {
+        let token = concat!("ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        let text = format!(
+            "eval(x)\nrequests.get(url, verify=False, headers={{\"Authorization\": \"Bearer {token}\"}})\n"
+        );
+        let found = Engine::new().scan(&src("a.py", &text));
+        let ids: Vec<_> = found.iter().map(|f| (f.line, f.rule_id)).collect();
+        assert_eq!(ids, [(1, "INJ-005"), (2, "SEC-004"), (2, "WEB-001")]);
+        // The line without a secret keeps its snippet and caret.
+        assert_eq!(found[0].snippet, "eval(x)");
+        assert!(found[0].span.is_some());
+        for f in &found[1..] {
+            assert_eq!(f.snippet, "requests.get… (redacted)", "{}", f.rule_id);
+            assert_eq!(f.span, None, "{}", f.rule_id);
+        }
+        for report in [
+            crate::report::text(&found, false),
+            crate::report::json(&found, &[]),
+            crate::report::sarif(&found),
+            crate::report::markdown(&found),
+            crate::report::github(&found),
+        ] {
+            assert!(!report.contains("a1B2c3D4"), "{report}");
+        }
     }
 
     #[test]
