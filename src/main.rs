@@ -402,16 +402,30 @@ fn ignore_file(root: &Path, base: Option<&str>) -> Result<Gitignore> {
 /// scanned (.github, .cursor rules), `.git` is not, and symlinks are never followed.
 fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
     use rayon::prelude::*;
-    // Excludes are relative to the config's directory, so match them against absolute paths.
-    let cwd = std::env::current_dir()
-        .and_then(|d| d.canonicalize())
-        .unwrap_or_default();
     let default = [PathBuf::from(".")];
     let paths = if paths.is_empty() {
         &default[..]
     } else {
         paths
     };
+    // Excludes are relative to the config's directory, which is canonical: match them against
+    // each entry's real path. Resolving the given paths once is enough, since no link below them
+    // is followed. Joining the working directory instead missed `../proj` and a symlinked root.
+    let roots: Vec<(PathBuf, PathBuf)> = paths
+        .iter()
+        .filter_map(|p| Some((p.clone(), p.canonicalize().ok()?)))
+        .collect();
+    let excluded = move |e: &ignore::DirEntry| {
+        let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+        config.as_ref().is_some_and(|c| {
+            roots
+                .iter()
+                .find_map(|(given, real)| Some(real.join(e.path().strip_prefix(given).ok()?)))
+                .is_some_and(|real| c.excluded(&real, is_dir))
+        })
+    };
+    let excluded = std::sync::Arc::new(excluded);
+    let given_file_excluded = excluded.clone();
     let mut b = ignore::WalkBuilder::new(&paths[0]);
     for p in &paths[1..] {
         b.add(p);
@@ -420,13 +434,7 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
         .follow_links(false)
         .require_git(false)
         .add_custom_ignore_filename(IGNORE_FILE)
-        .filter_entry(move |e| {
-            e.file_name() != ".git"
-                && !config.as_ref().is_some_and(|c| {
-                    let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-                    c.excluded(&cwd.join(e.path()), is_dir)
-                })
-        });
+        .filter_entry(move |e| e.file_name() != ".git" && !excluded(e));
     let files: Vec<PathBuf> = b
         .build()
         .filter_map(|e| {
@@ -434,6 +442,15 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
                 .ok()
         })
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        // The walker does not filter the paths it was given, so a file named on the command line
+        // (the pre-commit framework passes every changed file) is checked here, and named.
+        .filter(|e| {
+            let skip = e.depth() == 0 && given_file_excluded(e);
+            if skip {
+                scan::warn_not_scanned(&e.path().to_string_lossy(), "excluded by the config");
+            }
+            !skip
+        })
         .map(ignore::DirEntry::into_path)
         .collect();
     files
