@@ -54,6 +54,29 @@ fn every_skill_has_matching_name_and_every_gemini_command_names_a_skill() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(!skills.is_empty());
+    // A skill folder the Claude marketplace does not list is never installed (Codex takes the
+    // whole folder), and one without a Gemini command cannot be called there.
+    let listed = json(".claude-plugin/marketplace.json");
+    let listed: Vec<&str> = listed["plugins"][0]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    let commands: String = std::fs::read_dir("commands/dewtrap")
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    for s in &skills {
+        assert!(
+            listed.contains(&format!("./skills/{s}").as_str()),
+            "skills/{s} is not in the Claude marketplace"
+        );
+        assert!(
+            commands.contains(&format!("`{s}`")),
+            "skills/{s} has no Gemini command"
+        );
+    }
     for s in &skills {
         // Windows checkouts may turn LF into CRLF.
         let md = std::fs::read_to_string(format!("skills/{s}/SKILL.md"))
