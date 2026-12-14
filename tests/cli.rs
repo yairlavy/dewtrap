@@ -226,6 +226,82 @@ fn config_file_and_expiring_suppressions() {
     );
 }
 
+/// `[scan] exclude` applies however the scanned path is spelled: from another directory with
+/// `..`, through a symlinked root, and for a file named on the command line (which is reported,
+/// not silently dropped).
+#[test]
+fn excludes_apply_to_any_spelling_of_the_path() {
+    let dir = repo("exclude-spelling");
+    std::fs::create_dir_all(dir.join("proj/vendor")).unwrap();
+    std::fs::create_dir_all(dir.join("other")).unwrap();
+    std::fs::write(
+        dir.join("proj/.dewtrap.toml"),
+        "[scan]\nexclude = [\"vendor/**\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("proj/vendor/a.py"), "eval(vendored)\n").unwrap();
+    std::fs::write(dir.join("proj/app.py"), "eval(own)\n").unwrap();
+    let files = |cwd: &Path, args: &[&str]| {
+        let out = dewtrap(cwd, &[&["scan", "--format", "json"], args].concat());
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let files: Vec<String> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap().to_string())
+            .collect();
+        (files, stderr)
+    };
+    assert_eq!(files(&dir.join("proj"), &[]).0, ["app.py"]);
+    assert_eq!(
+        files(&dir.join("other"), &["../proj"]).0,
+        ["../proj/app.py"]
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("proj"), dir.join("link")).unwrap();
+        assert_eq!(files(&dir, &["link"]).0, ["link/app.py"]);
+    }
+    // Named files, as the pre-commit framework passes them.
+    let (found, stderr) = files(&dir, &["proj/app.py", "proj/vendor/a.py"]);
+    assert_eq!(found, ["proj/app.py"]);
+    assert!(
+        stderr.contains("not scanned: proj/vendor/a.py: excluded by the config"),
+        "{stderr}"
+    );
+}
+
+/// The pre-commit framework appends file names to the command, so the hook ends its arguments
+/// with "--": a file named like an option must be scanned as a file, not obeyed.
+#[test]
+fn a_file_named_like_an_option_is_a_path_after_the_separator() {
+    let hook = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/.pre-commit-hooks.yaml"
+    ))
+    .unwrap();
+    assert!(hook.contains("entry: dewtrap scan\n"), "{hook}");
+    assert!(hook.contains("\n  args: [\"--\"]"), "{hook}");
+
+    let dir = repo("option-name");
+    std::fs::write(dir.join("evil.py"), "eval(user_input)\n").unwrap();
+    let name = "--write-baseline=x";
+    if std::fs::write(dir.join(name), "plain text\n").is_err() {
+        return; // the file system refuses the name
+    }
+    // What the hook runs: entry, args, then the file names.
+    let out = dewtrap(&dir, &["scan", "--", name, "evil.py"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
+    assert!(!dir.join("x").exists(), "the name was read as an option");
+    // Without the separator the name is an option: the scan writes a baseline and passes.
+    let out = dewtrap(&dir, &["scan", name, "evil.py"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(dir.join("x").exists());
+}
+
 /// A repo's local git config must not make dewtrap run commands (fsmonitor, textconv, external diff).
 #[cfg(unix)]
 #[test]
