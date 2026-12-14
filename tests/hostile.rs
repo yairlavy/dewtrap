@@ -217,20 +217,21 @@ fn a_renamed_file_is_scanned_at_its_new_name() {
 
 /// `:1:x.py` names stage 1 of `x.py`, not the staged file `1:x.py`: the scan read another file's
 /// content (or failed), so the stage is always spelled out.
+// Not on Windows: a colon there names an alternate data stream of `0`, not a file `0:x.py`.
+#[cfg(not(windows))]
 #[test]
 fn a_staged_name_that_starts_like_a_stage_number() {
     let dir = repo("stage");
     std::fs::write(dir.join("x.py"), "ok = 1\n").unwrap();
     commit_all(&dir, "init");
-    let mut expected = Vec::new();
     for name in ["0:x.py", "1:x.py"] {
-        // Windows has no colon in file names.
-        if std::fs::write(dir.join(name), "eval(user_input)\n").is_ok() {
-            expected.push(name);
-        }
+        std::fs::write(dir.join(name), "eval(user_input)\n").unwrap();
     }
     git(&dir, &["add", "-A"]);
-    assert_eq!(files(&json(&dir, &["scan", "--staged"])), expected);
+    assert_eq!(
+        files(&json(&dir, &["scan", "--staged"])),
+        ["0:x.py", "1:x.py"]
+    );
 }
 
 /// Peak resident memory of a dewtrap run in kB, from the high-water mark in /proc.
