@@ -347,6 +347,34 @@ fn deeply_nested_brackets() {
     assert!(!json(&dir, &["scan"]).is_empty());
 }
 
+/// Every line was checked against every hunk: a file under the size cap with 100,000 hunks kept
+/// a pull request's scan busy for a minute. `dewtrap` asserts the time limit.
+#[test]
+fn many_hunks_are_not_quadratic() {
+    let dir = repo("hunks");
+    std::fs::write(dir.join("a.py"), "a\n".repeat(200_000)).unwrap();
+    commit_all(&dir, "init");
+    let mut text: String = (0..100_000).map(|_| "a\nb\n").collect();
+    text.replace_range(0..2, "eval(x)\n");
+    std::fs::write(dir.join("a.py"), text).unwrap();
+    git(&dir, &["add", "-A"]);
+    let found = json(&dir, &["scan", "--staged"]);
+    assert_eq!(found.len(), 1);
+    assert!(has(&found, "a.py", 1, "INJ-005"), "{found:?}");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// The autofix guard read the whole file again for every fixable finding in it.
+#[test]
+fn many_fixable_findings_are_not_quadratic() {
+    let dir = tmp("fixable");
+    std::fs::write(dir.join("a.py"), "d = yaml.load(f)\n".repeat(60_000)).unwrap();
+    let found = json(&dir, &["scan"]);
+    assert_eq!(found.len(), 60_000);
+    assert!(found.iter().all(|f| f["fixable"] == true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn thousands_of_tiny_files() {
     let dir = tmp("many");
