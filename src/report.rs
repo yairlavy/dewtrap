@@ -213,7 +213,7 @@ pub fn sarif(findings: &[Finding]) -> String {
                 "level": level(f.severity),
                 "message": { "text": format!("{} Fix: {}", f.message, f.fix) },
                 "locations": [{ "physicalLocation": {
-                    "artifactLocation": { "uri": f.file },
+                    "artifactLocation": { "uri": uri(&f.file) },
                     "region": { "startLine": f.line, "startColumn": f.column }
                 }}],
                 "partialFingerprints": { "dewtrap/v1": f.fingerprint }
@@ -238,6 +238,22 @@ pub fn sarif(findings: &[Finding]) -> String {
         }]
     });
     format!("{v:#}")
+}
+
+/// A repo-relative path as an RFC 3986 URI reference, which SARIF's `artifactLocation.uri` must
+/// be: unencoded, `C#/my dir/100%.py` reads as the file `C` plus a fragment, and `0:x.py` as a
+/// URI with the scheme `0`. Every byte outside the unreserved set is percent-encoded; `/` stays
+/// the separator.
+fn uri(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
 }
 
 /// GitHub Actions workflow commands, one line per finding, which the runner turns into annotations
@@ -372,6 +388,28 @@ mod tests {
             1
         );
         assert!(r["partialFingerprints"]["dewtrap/v1"].is_string());
+    }
+
+    #[test]
+    fn sarif_uris_are_percent_encoded() {
+        assert_eq!(uri("src/app-1_a.b~c.py"), "src/app-1_a.b~c.py");
+        assert_eq!(uri("C#/my dir/100%.py"), "C%23/my%20dir/100%25.py");
+        assert_eq!(uri("0:x.py"), "0%3Ax.py");
+        assert_eq!(uri("a?b\\c/\u{e9}\n.py"), "a%3Fb%5Cc/%C3%A9%0A.py");
+        let found = Engine::new().scan(&Source {
+            path: "C#/my dir/100%.py".into(),
+            text: "eval(x)\n".into(),
+            added: None,
+        });
+        let v: serde_json::Value = serde_json::from_str(&sarif(&found)).unwrap();
+        let location = &v["runs"][0]["results"][0]["locations"][0]["physicalLocation"];
+        assert_eq!(
+            location["artifactLocation"]["uri"],
+            "C%23/my%20dir/100%25.py"
+        );
+        // The other formats keep the path as it is on disk.
+        let v: serde_json::Value = serde_json::from_str(&json(&found, &[])).unwrap();
+        assert_eq!(v["findings"][0]["file"], "C#/my dir/100%.py");
     }
 
     #[test]
