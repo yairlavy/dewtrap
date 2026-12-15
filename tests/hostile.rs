@@ -185,6 +185,108 @@ fn symlink_replaced_by_a_file_is_scanned() {
 // 2. Resource exhaustion
 // ---------------------------------------------------------------------------------------------
 
+/// With rename detection (git's default) a moved file has no added lines, so a file moved out of
+/// an ignored directory, or renamed from a name no rule covers to `.py`, was never scanned.
+#[test]
+fn a_renamed_file_is_scanned_at_its_new_name() {
+    let dir = repo("rename");
+    std::fs::write(dir.join(".dewtrapignore"), "fixtures/\n").unwrap();
+    std::fs::create_dir(dir.join("fixtures")).unwrap();
+    let code = "import os\nimport sys\nprint(1)\nresult = eval(user_input)\nprint(2)\n";
+    std::fs::write(dir.join("fixtures/a.py"), code).unwrap();
+    std::fs::write(dir.join("notes.txt"), code).unwrap();
+    commit_all(&dir, "init");
+    git(&dir, &["branch", "base"]);
+    git(&dir, &["mv", "fixtures/a.py", "moved.py"]);
+    git(&dir, &["mv", "notes.txt", "run.py"]);
+    assert_eq!(
+        files(&json(&dir, &["scan", "--staged"])),
+        ["moved.py", "run.py"]
+    );
+    git(&dir, &["commit", "-qm", "rename"]);
+    let found = json(&dir, &["scan", "--diff", "base"]);
+    assert_eq!(files(&found), ["moved.py", "run.py"]);
+    assert!(has(&found, "run.py", 4, "INJ-005"), "{found:?}");
+    // The repo cannot turn rename detection back on.
+    git(&dir, &["config", "diff.renames", "copies"]);
+    assert_eq!(
+        files(&json(&dir, &["scan", "--diff", "base"])),
+        ["moved.py", "run.py"]
+    );
+}
+
+/// `:1:x.py` names stage 1 of `x.py`, not the staged file `1:x.py`: the scan read another file's
+/// content (or failed), so the stage is always spelled out.
+// Not on Windows: a colon there names an alternate data stream of `0`, not a file `0:x.py`.
+#[cfg(not(windows))]
+#[test]
+fn a_staged_name_that_starts_like_a_stage_number() {
+    let dir = repo("stage");
+    std::fs::write(dir.join("x.py"), "ok = 1\n").unwrap();
+    commit_all(&dir, "init");
+    for name in ["0:x.py", "1:x.py"] {
+        std::fs::write(dir.join(name), "eval(user_input)\n").unwrap();
+    }
+    git(&dir, &["add", "-A"]);
+    assert_eq!(
+        files(&json(&dir, &["scan", "--staged"])),
+        ["0:x.py", "1:x.py"]
+    );
+}
+
+/// Peak resident memory of a dewtrap run in kB, from the high-water mark in /proc.
+#[cfg(target_os = "linux")]
+fn peak_rss_kb(dir: &Path, args: &[&str]) -> u64 {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dewtrap"))
+        .args(args)
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let status = format!("/proc/{}/status", child.id());
+    let start = Instant::now();
+    let mut peak_kb = 0u64;
+    while child.try_wait().unwrap().is_none() {
+        // VmHWM is the high-water mark, so a late sample still sees the peak.
+        if let Some(kb) = std::fs::read_to_string(&status).ok().and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+        }) {
+            peak_kb = peak_kb.max(kb);
+        }
+        assert!(start.elapsed() < LIMIT, "dewtrap {args:?} hangs");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    peak_kb
+}
+
+/// A large blob in a change (zeros compress to almost nothing in a pack) was read whole three
+/// times over: the `--text` diff, its lossy copy, and the blob. Now only headers and at most the
+/// size cap are read, in staged, diff and history modes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_large_blob_in_a_change_is_not_read_into_memory() {
+    let dir = repo("big-blob");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    commit_all(&dir, "init");
+    git(&dir, &["branch", "base"]);
+    std::fs::File::create(dir.join("big.bin"))
+        .unwrap()
+        .set_len(256 << 20)
+        .unwrap();
+    git(&dir, &["add", "-A"]);
+    let staged = peak_rss_kb(&dir, &["scan", "--staged"]);
+    git(&dir, &["commit", "-qm", "big"]);
+    let diff = peak_rss_kb(&dir, &["scan", "--diff", "base"]);
+    let history = peak_rss_kb(&dir, &["scan", "--history=base..HEAD"]);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    for (mode, kb) in [("staged", staged), ("diff", diff), ("history", history)] {
+        assert!(kb < 128 << 10, "{mode}: peak RSS {kb} kB");
+    }
+}
+
 #[test]
 fn fifty_megabyte_single_line_file() {
     let dir = repo("huge-line");
@@ -225,27 +327,7 @@ fn sparse_huge_file_is_not_read_into_memory() {
         .unwrap()
         .set_len(4 << 30)
         .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dewtrap"))
-        .args(["scan", "sparse.py"])
-        .current_dir(&dir)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let status = format!("/proc/{}/status", child.id());
-    let start = Instant::now();
-    let mut peak_kb = 0u64;
-    while child.try_wait().unwrap().is_none() {
-        // VmHWM is the high-water mark, so a late sample still sees the peak.
-        if let Some(kb) = std::fs::read_to_string(&status).ok().and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("VmHWM:"))
-                .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
-        }) {
-            peak_kb = peak_kb.max(kb);
-        }
-        assert!(start.elapsed() < LIMIT, "scan of a sparse file hangs");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let peak_kb = peak_rss_kb(&dir, &["scan", "sparse.py"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(peak_kb < 256 << 10, "peak RSS {peak_kb} kB");
 }
@@ -263,6 +345,34 @@ fn deeply_nested_brackets() {
     let one_line = format!("x = {}{}\n", "[".repeat(400_000), "]".repeat(400_000));
     std::fs::write(dir.join("c.py"), one_line).unwrap();
     assert!(!json(&dir, &["scan"]).is_empty());
+}
+
+/// Every line was checked against every hunk: a file under the size cap with 100,000 hunks kept
+/// a pull request's scan busy for a minute. `dewtrap` asserts the time limit.
+#[test]
+fn many_hunks_are_not_quadratic() {
+    let dir = repo("hunks");
+    std::fs::write(dir.join("a.py"), "a\n".repeat(200_000)).unwrap();
+    commit_all(&dir, "init");
+    let mut text: String = (0..100_000).map(|_| "a\nb\n").collect();
+    text.replace_range(0..2, "eval(x)\n");
+    std::fs::write(dir.join("a.py"), text).unwrap();
+    git(&dir, &["add", "-A"]);
+    let found = json(&dir, &["scan", "--staged"]);
+    assert_eq!(found.len(), 1);
+    assert!(has(&found, "a.py", 1, "INJ-005"), "{found:?}");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// The autofix guard read the whole file again for every fixable finding in it.
+#[test]
+fn many_fixable_findings_are_not_quadratic() {
+    let dir = tmp("fixable");
+    std::fs::write(dir.join("a.py"), "d = yaml.load(f)\n".repeat(60_000)).unwrap();
+    let found = json(&dir, &["scan"]);
+    assert_eq!(found.len(), 60_000);
+    assert!(found.iter().all(|f| f["fixable"] == true));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -358,7 +468,7 @@ fn hostile_file_names_in_directory_mode() {
 
     let sarif: Value =
         serde_json::from_slice(&dewtrap(&dir, &["scan", "--format", "sarif"]).stdout).unwrap();
-    let mut uris: Vec<String> = sarif["runs"][0]["results"]
+    let uris: Vec<String> = sarif["runs"][0]["results"]
         .as_array()
         .unwrap()
         .iter()
@@ -369,6 +479,30 @@ fn hostile_file_names_in_directory_mode() {
                 .to_string()
         })
         .collect();
+    // SARIF wants a URI reference: only unreserved characters and `/`, the rest percent-encoded.
+    for uri in &uris {
+        assert!(
+            uri.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~/%".contains(&b)),
+            "{uri}"
+        );
+    }
+    let decode = |uri: &String| {
+        let mut bytes = Vec::new();
+        let mut rest = uri.as_bytes();
+        while let Some((&b, tail)) = rest.split_first() {
+            if b == b'%' {
+                let hex = std::str::from_utf8(&tail[..2]).unwrap();
+                bytes.push(u8::from_str_radix(hex, 16).unwrap());
+                rest = &tail[2..];
+            } else {
+                bytes.push(b);
+                rest = tail;
+            }
+        }
+        String::from_utf8(bytes).unwrap()
+    };
+    let mut uris: Vec<String> = uris.iter().map(decode).collect();
     uris.sort();
     assert_eq!(uris, want);
 }

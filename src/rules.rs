@@ -56,25 +56,36 @@ pub enum Scope {
 
 impl Scope {
     /// Whether a rule with this scope runs on `path`, judged by its name only (`/`-separated).
+    /// Extensions match in any case: `App.PY` runs like `app.py` and must be scanned like it.
     pub fn applies(self, path: &str) -> bool {
-        let ext = path.rsplit_once('.').map_or("", |(_, e)| e);
-        let py = matches!(ext, "py" | "pyi");
-        let js = matches!(ext, "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs");
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+        let ext = ext.to_ascii_lowercase();
+        let ext = ext.as_str();
+        let py = matches!(ext, "py" | "pyi" | "pyw");
+        let js = matches!(
+            ext,
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"
+        );
         match self {
             Scope::Any => true,
             Scope::Py => py,
             Scope::Js => js,
             Scope::PyJs => py || js,
-            Scope::Workflow => path.contains(".github/workflows/") && matches!(ext, "yml" | "yaml"),
-            Scope::C => matches!(ext, "c" | "h" | "cc" | "cpp" | "cxx" | "hpp"),
+            // A composite action's `run:` steps and `uses:` pins are the same code as a workflow's.
+            Scope::Workflow => {
+                matches!(ext, "yml" | "yaml")
+                    && (path.contains(".github/workflows/")
+                        || matches!(name, "action.yml" | "action.yaml"))
+            }
+            Scope::C => matches!(ext, "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx"),
             Scope::Script => {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                matches!(ext, "sh" | "bash" | "zsh")
-                    || name.starts_with("Dockerfile")
-                    || ext == "dockerfile"
+                let lower = name.to_ascii_lowercase();
+                matches!(ext, "sh" | "bash" | "zsh" | "dockerfile" | "containerfile")
+                    || lower.starts_with("dockerfile")
+                    || lower.starts_with("containerfile")
             }
             Scope::Config => {
-                let name = path.rsplit('/').next().unwrap_or(path);
                 matches!(
                     ext,
                     "yml" | "yaml" | "json" | "jsonc" | "json5" | "toml" | "tf" | "tfvars" | "hcl"
@@ -266,7 +277,9 @@ pub static RULES: &[Rule] = &[
         id: "SEC-006",
         severity: Severity::P1,
         scope: Scope::Any,
-        pattern: r#"(?i)\b(api[_-]?key|secret[_-]?key|client[_-]?secret|password|passwd|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["'][^"'\s]{8,}["']"#,
+        // A lower-case prefix (db_password, newPassword) is part of the name. An upper-case one
+        // is not: LABEL_AUTH_TOKEN and ONE_PASSWORD are constants and i18n keys, left to SEC-011.
+        pattern: r#"\b[a-z0-9_]*(?i:api[_-]?key|secret[_-]?(access[_-]?)?key|client[_-]?secret|password|passwd|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["'][^"'\s]{8,}["']"#,
         unless: Some(
             r#"(?i)(example|changeme|your[_-]|xxx|<[a-z_-]+>|\$\{|placeholder|dummy|redacted|\*\*\*)"#,
         ),
@@ -274,11 +287,23 @@ pub static RULES: &[Rule] = &[
         message: "Hard-coded credential",
         why: "Credentials in code end up in git history, logs and every clone of the repo.",
         fix: "Read the value from an environment variable or secret manager.",
-        bad: &["password = \"Sup3rS3cretValue!\""],
+        bad: &[
+            "password = \"Sup3rS3cretValue!\"",
+            // A prefixed name is the usual shape; `_` is a word character, so `\\bpassword` missed it.
+            "db_password = 'S3cur3P@ssw0rd!'", // dewtrap:ignore rule example
+            "   zapApiKey: \"v9dn0balpqas1pcc281tn5ood1\",",
+            "PASSWORD = \"Tr0ub4dor&3xyz\"",
+            concat!(
+                "aws_secret_access_key = \"kR9vT2mXq7Lp4Wz8",
+                "Nc3Bf6Hj1Yd5Gs0Ae9UoIiMm\""
+            ),
+        ],
         good: &[
             "password = os.environ[\"DB_PASSWORD\"]",
             "api_key = \"your-api-key-here\"", // dewtrap:ignore rule example
             "api_key=\"gateway-api-secret\",",
+            "\"LABEL_TWO_FACTOR_AUTH_TOKEN\": \"2FA-token\",",
+            "const ONE_PASSWORD = 'bada5566-a7aa-401f-bd96-45619a55120d'", // dewtrap:ignore rule example
             "return {\"api_key\": \"OPENAI_API_KEY\"}",
         ],
     },
@@ -447,7 +472,7 @@ pub static RULES: &[Rule] = &[
         id: "INJ-003",
         severity: Severity::P1,
         scope: Scope::Py,
-        pattern: r#"subprocess\.(run|call|check_call|check_output|Popen)\([^)]*shell\s*=\s*True|os\.(system|popen)\(\s*(f["']|[^"'\s)]|["'][^"']*["']\s*(\+|%|\.format))"#,
+        pattern: r#"subprocess\.(run|call|check_call|check_output|Popen)\(([^()]|\([^()]*\))*shell\s*=\s*True|os\.(system|popen)\(\s*(f["']|[^"'\s)]|["'][^"']*["']\s*(\+|%|\.format))"#,
         unless: None,
         validate: None,
         message: "Shell command built from data",
@@ -456,6 +481,9 @@ pub static RULES: &[Rule] = &[
         bad: &[
             "subprocess.run(cmd, shell=True)",
             "os.system(f\"ping {host}\")",
+            // A call inside the arguments: the most common shape, missed while `[^)]*` stopped at it.
+            "subprocess.run(\"ls {}\".format(d), shell=True)",
+            "subprocess.call(build_cmd(x), stdout=PIPE, shell=True)",
         ],
         good: &["subprocess.run([\"ping\", host])", "os.system(\"clear\")"],
     },
@@ -502,17 +530,25 @@ pub static RULES: &[Rule] = &[
         id: "INJ-007",
         severity: Severity::P1,
         scope: Scope::Py,
-        pattern: r"\b(pickle|cPickle|dill|marshal)\.loads?\(|\byaml\.load\(",
+        pattern: r"\b(pickle|cPickle|dill|marshal)\.loads?\(|\byaml\.(unsafe_)?load(_all)?\(",
         // A round-trip of our own object is not untrusted input.
         unless: Some(r"SafeLoader|CSafeLoader|\.loads?\((pickle|cPickle|dill|marshal)\.dumps\("),
         validate: None,
         message: "Unsafe deserialization",
         why: "pickle and yaml.load can construct arbitrary objects and run code while loading.",
         fix: "Use json, yaml.safe_load, or a schema-validated format.",
-        bad: &["data = pickle.loads(blob)", "cfg = yaml.load(f)"],
+        bad: &[
+            "data = pickle.loads(blob)",
+            "cfg = yaml.load(f)",
+            "cfg = yaml.unsafe_load(f)",
+            "docs = list(yaml.load_all(f))",
+            "cfg = yaml.load(f, Loader=yaml.Loader)",
+        ],
         good: &[
             "cfg = yaml.safe_load(f)",
             "cfg = yaml.load(f, Loader=yaml.SafeLoader)",
+            "docs = yaml.safe_load_all(f)",
+            "docs = yaml.load_all(f, Loader=yaml.SafeLoader)",
             "copy = pickle.loads(pickle.dumps(obj))",
         ],
     },
@@ -665,14 +701,21 @@ pub static RULES: &[Rule] = &[
         id: "WEB-005",
         severity: Severity::P1,
         scope: Scope::PyJs,
-        pattern: r#"jwt\.decode\([^)]*(verify\s*=\s*False|verify_signature["']?\s*:\s*False)|algorithms\s*=\s*\[\s*["']none["']"#,
+        pattern: r#"jwt\.decode\([^)]*(verify\s*=\s*False|verify_signature["']?\s*:\s*False)|algorithms\s*[=:]\s*\[\s*["']none["']"#,
         unless: None,
         validate: None,
         message: "JWT signature not verified",
         why: "Without signature checks anyone can forge a token with any claims.",
         fix: "Verify with an explicit algorithm list and key.",
-        bad: &["jwt.decode(token, options={\"verify_signature\": False})"],
-        good: &["jwt.decode(token, key, algorithms=[\"RS256\"])"],
+        bad: &[
+            "jwt.decode(token, options={\"verify_signature\": False})",
+            "jwt.decode(token, key, algorithms=[\"none\"])",
+            "const claims = jwt.verify(token, key, { algorithms: [\"none\"] })",
+        ],
+        good: &[
+            "jwt.decode(token, key, algorithms=[\"RS256\"])",
+            "const claims = jwt.verify(token, key, { algorithms: [\"RS256\"] })",
+        ],
     },
     // ---------- LLM: model output and prompts ----------
     Rule {
@@ -848,7 +891,7 @@ pub static RULES: &[Rule] = &[
         id: "CICD-004",
         severity: Severity::P1,
         scope: Scope::Workflow,
-        pattern: r"\$\{\{\s*github\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|head_commit\.message|head_commit\.author\.(email|name)|pull_request\.head\.(ref|label)|workflow_run\.head_branch)",
+        pattern: r"\$\{\{\s*github\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|discussion\.(title|body)|pages\.\*\.page_name|commits\.\*\.(message|author\.(email|name))|head_commit\.message|head_commit\.author\.(email|name)|pull_request\.head\.(ref|label)|workflow_run\.head_branch)",
         // Only UPPER_CASE env vars and concurrency groups are safe; run:/prompt: must still match.
         unless: Some(r#"^\s*([A-Z_][A-Z0-9_]*|group)\s*:\s*["']?\$\{\{"#),
         validate: None,
@@ -859,6 +902,8 @@ pub static RULES: &[Rule] = &[
             "        run: echo \"${{ github.event.issue.title }}\"",
             "        run: ${{ github.event.comment.body }}",
             "          prompt: ${{ github.event.issue.body }}",
+            "        run: echo \"${{ github.event.discussion.title }}\"",
+            "          echo \"${{ github.event.commits.*.message }}\"",
         ],
         good: &[
             "          PR_TITLE: ${{ github.event.pull_request.title }}",
@@ -2610,6 +2655,24 @@ mod tests {
             Scope::Script.applies("Dockerfile") && Scope::Script.applies("docker/Dockerfile.prod")
         );
         assert!(Scope::Script.applies("install.sh") && !Scope::Script.applies("README.md"));
+        assert!(Scope::Script.applies("Containerfile") && Scope::Script.applies("dockerfile"));
+        // TypeScript module files, and extensions in any case.
+        for path in ["src/a.mts", "src/a.cts", "A.TS", "legacy/App.JS"] {
+            assert!(Scope::Js.applies(path), "{path}");
+        }
+        assert!(Scope::Py.applies("Tool.PY") && Scope::Py.applies("gui.pyw"));
+        assert!(Scope::C.applies("a.hh") && Scope::C.applies("A.CPP"));
+        // A dot in a directory name is not an extension.
+        assert!(!Scope::Py.applies("pkg.py/README") && !Scope::Js.applies("v1.js/notes"));
+        // Composite actions are workflow code; other YAML files named differently are not.
+        for path in ["action.yml", ".github/actions/setup/action.yaml"] {
+            assert!(Scope::Workflow.applies(path), "{path}");
+        }
+        assert!(
+            Scope::Workflow.applies(".github/workflows/ci.YML")
+                && !Scope::Workflow.applies("k8s/action-runner.yml")
+                && !Scope::Workflow.applies("docs/action.yml.md")
+        );
         assert!(
             Scope::Config.applies("k8s/deploy.yaml")
                 && Scope::Config.applies(".mcp.json")

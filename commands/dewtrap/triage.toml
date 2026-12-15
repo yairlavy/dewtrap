@@ -1,0 +1,5 @@
+description = "Triage dewtrap findings: try to disprove each one, rank what survives, report every finding"
+prompt = """
+Use the `dewtrap-triage` skill from the dewtrap extension and follow its steps.
+Arguments from the user (may be empty): {{args}}
+"""
