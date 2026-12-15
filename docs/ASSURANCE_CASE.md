@@ -48,6 +48,14 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | Release channels are hijacked through a long-lived token | PyPI and crates.io publish through OIDC Trusted Publishing scoped to `release.yml` and the `pypi` / `crates-io` environments; ghcr uses the job token; the image digest and PyPI files are attested | `release.yml` jobs `docker`, `pypi`, `crates-io` |
 | A secret is hidden by padding its file past the 1 MiB cap, or a file is unreadable, and the scan reads as clean | Every file left out for size or a read error is named on stderr (`dewtrap: warning: not scanned: ...`), in directory, staged, diff and history modes; the name goes through `printable` | `files_left_out_are_reported_not_silently_clean`, `a_skipped_file_name_cannot_carry_terminal_escapes` |
 | A mistyped path in CI scans nothing and passes | A path given on the command line that does not exist exits 2 | `a_missing_path_is_an_error_not_a_clean_scan` |
+| A pull request lists its own files in `.dewtrapignore` | In `--diff` mode and for a `--history` range the ignore file is read from the base, like the config; a differing working-tree copy prints a warning | `diff_and_history_use_the_ignore_file_from_the_base` |
+| A rename hides a file: moved out of an ignored directory, or from a name no rule covers to `.py`, it has no added lines | `--no-renames` is pinned for `--staged`, `--diff` and `--history`, whatever `diff.renames` says | `a_renamed_file_is_scanned_at_its_new_name` |
+| A staged file name that starts like a stage number (`0:x.py`) makes the scan read another file's content | The index stage is spelled out (`:0:PATH`) | `a_staged_name_that_starts_like_a_stage_number` |
+| A large blob in a change, or a file with very many hunks or findings, exhausts memory or time | The diff is streamed and only headers are kept; a blob is read up to the cap plus one byte; history lines are cut at the cap; line-to-hunk lookup and autofix guards are linear. git itself still loads a blob to diff it as text | `a_large_blob_in_a_change_is_not_read_into_memory`, `many_hunks_are_not_quadratic`, `many_fixable_findings_are_not_quadratic` |
+| A secret leaks through another rule's finding on the same line | Every finding on a line that a secret rule reports gets the redacted snippet and no caret | `a_secret_is_redacted_in_every_finding_on_its_line` |
+| A file named like an option (`--write-baseline=x`, `--fail-on=P0`) switches off the pre-commit framework hook, which appends file names to the command | The hook's `args` end with `--`; a user who sets `args` must keep it | `a_file_named_like_an_option_is_a_path_after_the_separator` |
+| A path in SARIF is read as another file (`C#/x.py` as `C` plus a fragment) | `artifactLocation.uri` is percent-encoded | `sarif_uris_are_percent_encoded`, `hostile_file_names_in_directory_mode` |
+| A model that triages findings is talked into hiding one by text in the repository | The triage skill may only confirm, explain or lower; every finding stays in its report; scanned text is data; the scan's exit code is unchanged by it | `skills/dewtrap-triage/SKILL.md` (instructions for an agent, not enforced by code) |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
@@ -57,7 +65,10 @@ These are tracked in the roadmap and in `docs/SECURITY_TESTING.md`:
 
 - Rules are regular expressions over single lines: they miss data flow across lines and files, and an attacker who knows the rules can write code that avoids them. dewtrap is one layer, not a proof that code is safe.
 - In git modes, a file name that is not valid UTF-8 is skipped.
-- The staged (pre-commit) mode trusts the working tree's `.dewtrap.toml`, because it runs on the developer's own machine.
+- The staged (pre-commit) mode trusts the working tree's `.dewtrap.toml` and `.dewtrapignore`, because it runs on the developer's own machine. So does a directory scan (`dewtrap scan .`): in CI on a pull request, use `--diff`.
+- A file named on the command line is still scanned when only `.gitignore` or `.dewtrapignore` lists it.
+- git's own memory use for the text diff of a very large blob is outside dewtrap's control.
+- The redacted form of a secret line keeps its first 12 characters, which can include the start of the secret when the secret starts the line.
 
 ## Changing a control
 

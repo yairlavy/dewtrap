@@ -23,13 +23,28 @@ First public release: a fast, fully local security and code-quality scanner for 
 - **GitHub Action** (`uses: yairlavy/dewtrap@<sha>`): scans the lines a pull request adds, writes the report to the job summary, uploads SARIF to code scanning, and fails on findings only after the reports are out.
 - **Install**: release binaries for Linux, macOS and Windows on x86_64 and ARM64, each with a SHA-256 checksum and a signed build-provenance attestation; `install.sh` and `install.ps1` pick the right one and verify it.
 - **Packages**: each release also publishes a minimal Docker image (`ghcr.io/yairlavy/dewtrap`, multi-arch, non-root, with provenance and SBOM), Python wheels on PyPI (`pipx install dewtrap`) and the crate on crates.io, all through OIDC Trusted Publishing; a Homebrew formula and its update script are in `packaging/homebrew/`.
+- **Triage skill** (`dewtrap-triage`, `/dewtrap:triage` in Gemini CLI): an optional review layer for the coding agent you already use. It tries to disprove each finding against the code, ranks what survives and reports every finding with a verdict and `file:line` evidence; it can confirm, explain or lower a finding, never hide, raise or suppress one. The scanner itself still uses no model and no network.
 - **Coding-agent plugins** for Claude Code (`/plugin install dewtrap --marketplace yairlavy/dewtrap`), Codex (`codex plugin marketplace add yairlavy/dewtrap`) and Gemini CLI (`gemini extensions install https://github.com/yairlavy/dewtrap`), sharing one set of skills to scan, fix, set up and review.
 - **Benchmarks** (`docs/BENCHMARKS.md`, `bench/`): speed against Semgrep CE, detect-secrets and zizmor on four repositories, and precision with confidence intervals and recall on five intentionally vulnerable apps.
 - **Quality gates for dewtrap itself**: CI on Linux, macOS and Windows, property tests, cargo-fuzz targets with a nightly fuzz run, a 95% line-coverage gate, weekly mutation testing, cargo-deny, zizmor, gitleaks and CodeQL (Actions and Rust), OpenSSF Scorecard, and a hostile-repository test suite (`tests/hostile.rs`, `docs/SECURITY_TESTING.md`).
 
+### Fixed
+
+- Rules now match common shapes they missed: `.mts`/`.cts`, extensions in any case, composite actions (`action.yml`), `Containerfile`; `subprocess.run("...".format(x), shell=True)` (INJ-003); `yaml.unsafe_load` and `yaml.load_all` (INJ-007); `algorithms: ["none"]` in JavaScript (WEB-005); discussion, commit and page fields of the GitHub event (CICD-004); names with a prefix such as `db_password` and `aws_secret_access_key` (SEC-006).
+- `[scan] exclude` applies however the path is spelled (`dewtrap scan ../proj`, a symlinked root, a file named on the command line, which is reported as not scanned).
+- SARIF `artifactLocation.uri` is percent-encoded, so a path with a space, `#`, `%` or `:` is a valid URI.
+- A staged file whose name starts like a stage number (`1:x.py`) no longer stops the scan.
+- Scans stay linear on a diff with very many hunks and on a file with very many fixable findings (52 s and 6 s before, under half a second now).
+
 ### Security
 
 dewtrap treats everything in a scanned repository as hostile. Hardening done before the first release, mostly found by the hostile-repo suite and fuzzing:
+
+- In `--diff` mode and for a `--history` range, `.dewtrapignore` is read from the base commit like the config, so a pull request cannot list its own files as ignored.
+- A renamed file is scanned as new content in `--staged` and `--diff` modes; with git's rename detection a file moved out of an ignored directory, or renamed from `.txt` to `.py`, had no added lines and was skipped.
+- A line that holds a secret is redacted in every finding on it; a second rule matching the same line used to print the whole line.
+- In git modes dewtrap reads at most the size cap of each changed blob and only the headers of the diff, instead of holding a large added file in memory three times over.
+- The pre-commit framework hook ends its arguments with `--`, so a file named like an option (`--write-baseline=x`) is scanned as a file. If you set your own `args`, end them with `--` too.
 
 - A file left out of a scan (over 1 MiB, or unreadable) is named on stderr instead of reading as clean, so padding a file past the cap no longer hides a secret without a word; a path that does not exist exits 2 instead of scanning nothing.
 - A scanned repo's local git config (`core.fsmonitor`, textconv) can no longer make dewtrap run commands.

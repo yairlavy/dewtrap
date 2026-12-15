@@ -107,6 +107,8 @@ repos:
       - id: dewtrap
 ```
 
+The hook passes `--` before the file names, so a file named like an option is scanned as a file. If you set your own `args`, end them with `--`.
+
 ### GitHub Action
 
 Scan the lines each pull request adds, post the report to the job summary, and show findings in code scanning:
@@ -201,13 +203,13 @@ Unknown keys, rule IDs or severities stop the scan with exit code `2`. A config 
 
 ## Coding agents
 
-The same four skills (`dewtrap-scan`, `dewtrap-fix`, `dewtrap-setup`, `secure-code-review`, in `skills/`) ship as a plugin for each agent:
+The same five skills (`dewtrap-scan`, `dewtrap-triage`, `dewtrap-fix`, `dewtrap-setup`, `secure-code-review`, in `skills/`) ship as a plugin for each agent. `dewtrap-triage` is the optional review layer: the agent tries to disprove each finding against the code and ranks what survives; it can confirm, explain or lower a finding, never hide one, and the scanner itself still uses no model.
 
 | Agent | Install |
 |---|---|
 | Claude Code (2.1.275+) | `/plugin install dewtrap --marketplace yairlavy/dewtrap` (also adds the `dewtrap-reviewer`, `dewtrap-fixer` and `rule-author` subagents) |
 | Codex | `codex plugin marketplace add yairlavy/dewtrap`, then install **dewtrap** from `/plugins` |
-| Gemini CLI | `gemini extensions install https://github.com/yairlavy/dewtrap` (adds `/dewtrap:scan`, `/dewtrap:fix`, `/dewtrap:setup`, `/dewtrap:review`) |
+| Gemini CLI | `gemini extensions install https://github.com/yairlavy/dewtrap` (adds `/dewtrap:scan`, `/dewtrap:triage`, `/dewtrap:fix`, `/dewtrap:setup`, `/dewtrap:review`) |
 
 ### Claude Code details
 
