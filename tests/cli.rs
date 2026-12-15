@@ -299,6 +299,47 @@ fn diff_mode_uses_the_config_from_the_base() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
 }
 
+/// The ignore file is read from the base too: a change under review cannot list its own files
+/// in `.dewtrapignore` to keep them out of the scan that reviews it.
+#[test]
+fn diff_and_history_use_the_ignore_file_from_the_base() {
+    let dir = repo("ignore-base");
+    std::fs::write(dir.join(".dewtrapignore"), "fixtures/\n").unwrap();
+    std::fs::write(dir.join("app.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    // The PR ignores its own new file; the base only ignores fixtures/.
+    std::fs::write(dir.join(".dewtrapignore"), "fixtures/\nevil.py\n").unwrap();
+    std::fs::write(dir.join("evil.py"), "eval(user_input)\n").unwrap();
+    std::fs::create_dir(dir.join("fixtures")).unwrap();
+    std::fs::write(dir.join("fixtures/bad.py"), "eval(fixture)\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "pr"]);
+
+    for mode in [&["--diff", "base"][..], &["--history=base..HEAD"]] {
+        let out = dewtrap(&dir, &[&["scan", "--format", "json"], mode].concat());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{mode:?}: {stderr}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let files: Vec<_> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap())
+            .collect();
+        // evil.py is scanned; fixtures/ is still ignored, as the base says.
+        assert_eq!(files, ["evil.py"], "{mode:?}");
+        assert!(
+            stderr.contains(".dewtrapignore differs from the base"),
+            "{mode:?}: {stderr}"
+        );
+    }
+    // A staged scan and a single-rev history run on the developer's own tree and keep using it.
+    let out = dewtrap(&dir, &["scan", "--history"]);
+    assert_eq!(out.status.code(), Some(0));
+}
+
 /// A --diff value that starts with "-" would reach git as an option (`--output=FILE` writes a file).
 #[test]
 fn diff_ref_that_looks_like_an_option_is_rejected() {
