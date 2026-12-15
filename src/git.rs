@@ -34,6 +34,88 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
+/// Longest diff or log line kept when only headers matter: a quoted path is at most four bytes
+/// per byte of a 4096-byte name.
+const MAX_HEADER_LINE: usize = 64 << 10;
+
+/// Reads the next line (with its `\n`) into `buf`, keeping at most `cap` bytes; the rest of a
+/// longer line is read and dropped, so one 2 GiB line costs no memory. False at end of input.
+fn read_line_capped(r: &mut impl BufRead, buf: &mut Vec<u8>, cap: usize) -> std::io::Result<bool> {
+    buf.clear();
+    let mut any = false;
+    loop {
+        let chunk = r.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(any);
+        }
+        any = true;
+        let newline = chunk.iter().position(|&b| b == b'\n');
+        let used = newline.map_or(chunk.len(), |i| i + 1);
+        let room = cap.saturating_sub(buf.len());
+        buf.extend_from_slice(&chunk[..used.min(room)]);
+        r.consume(used);
+        if newline.is_some() {
+            return Ok(true);
+        }
+    }
+}
+
+/// Runs git and hands `each` every line of its output, cut to `cap` bytes, so output of any size
+/// (a `--text` diff of a huge blob) is read in bounded memory.
+fn lines(root: &Path, args: &[&str], cap: usize, mut each: impl FnMut(&[u8])) -> Result<()> {
+    let mut child = command(root, args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("cannot run git")?;
+    // Drain stderr on its own thread so a chatty git cannot block on a full pipe.
+    let stderr = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = e.read_to_end(&mut b);
+            b
+        })
+    });
+    let mut reader = BufReader::new(child.stdout.take().context("cannot read from git")?);
+    let mut line = Vec::new();
+    while read_line_capped(&mut reader, &mut line, cap).context("cannot read from git")? {
+        each(&line);
+    }
+    let status = child.wait().context("cannot run git")?;
+    let err = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    if !status.success() {
+        bail!("{}", failure(args, status, &err));
+    }
+    Ok(())
+}
+
+/// A blob's bytes (`git cat-file blob`: plumbing, raw bytes, never a textconv filter), or `None`
+/// when it is over the size cap. At most the cap plus one byte is read, whatever the blob's size.
+fn blob(root: &Path, spec: &str) -> Result<Option<Vec<u8>>> {
+    let args = ["cat-file", "blob", spec];
+    let mut child = command(root, &args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("cannot run git")?;
+    let mut bytes = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        out.take(MAX_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .context("cannot read from git")?;
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        let _ = child.kill(); // the rest of the blob is not needed
+        let _ = child.wait();
+        return Ok(None);
+    }
+    let out = child.wait_with_output().context("cannot run git")?;
+    if !out.status.success() {
+        bail!("{}", failure(&args, out.status, &out.stderr));
+    }
+    Ok(Some(bytes))
+}
+
 fn failure(args: &[&str], status: std::process::ExitStatus, stderr: &[u8]) -> String {
     let stderr = String::from_utf8_lossy(stderr);
     let why = match stderr.trim() {
@@ -97,6 +179,10 @@ const PINNED: &[&str] = &[
     "--ignore-submodules=all",
     // T: a symlink replaced by a regular file is new content too.
     "--diff-filter=ACMRT",
+    // A rename is a deletion plus the whole file: a file moved out of an excluded directory, or
+    // renamed from notes.txt to run.py, has no added lines otherwise and would never be scanned.
+    // It also spares git the rename search.
+    "--no-renames",
 ];
 
 /// Changed files with their added line ranges and the content that will be committed or pushed.
@@ -115,27 +201,38 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
             args.push(&range);
         }
     }
-    let diff = git(root, &args).with_context(|| match target {
+    // Only headers and hunk ranges are kept: content comes from the blob, and a `--text` diff of
+    // a large added file would otherwise sit in memory whole.
+    let mut diff = String::new();
+    lines(root, &args, MAX_HEADER_LINE, |line| {
+        if [&b"diff --git "[..], b"+++ ", b"@@ "]
+            .iter()
+            .any(|p| line.starts_with(p))
+        {
+            diff.push_str(String::from_utf8_lossy(line).trim_end_matches('\n'));
+            diff.push('\n');
+        }
+    })
+    .with_context(|| match target {
         Target::Staged => "cannot diff the staged changes".to_string(),
         Target::Since(base) => format!("cannot diff HEAD against {base}"),
     })?;
-    let diff = String::from_utf8_lossy(&diff).into_owned();
     let mut out = Vec::new();
     for (path, added) in parse_diff(&diff) {
         if !keep(&path) {
             continue;
         }
         let spec = match target {
-            Target::Staged => format!(":{path}"),
+            // The stage is spelled out: `:1:x.py` alone would mean stage 1 of `x.py`.
+            Target::Staged => format!(":0:{path}"),
             Target::Since(_) => format!("HEAD:{path}"),
         };
-        // cat-file is plumbing: raw blob bytes, never a textconv filter.
-        let bytes = git(root, &["cat-file", "blob", &spec])
-            .with_context(|| format!("cannot read {} from git", printable(&spec)))?;
-        if bytes.len() > MAX_FILE_BYTES {
+        let Some(bytes) = blob(root, &spec)
+            .with_context(|| format!("cannot read {} from git", printable(&spec)))?
+        else {
             scan::warn_not_scanned(&path, "larger than 1 MiB");
             continue;
-        }
+        };
         out.extend(scan::from_bytes(path, &bytes, Some(added)));
     }
     Ok(out)
@@ -148,9 +245,6 @@ const MAX_PATCH: usize = 16 * MAX_FILE_BYTES;
 /// The lines each commit reachable from `spec` added: `spec` is a rev or a range
 /// (`origin/main..HEAD`). `each` gets every commit's full SHA and its sources, newest first.
 /// Streams `git log -p`, so memory holds about one file's added lines, never the whole history.
-///
-/// shortcut: a single line is read whole, so one 50 MB minified line in history costs 50 MB for a
-/// moment; read with a cap if that bites.
 ///
 /// # Errors
 ///
@@ -172,43 +266,17 @@ pub fn history(
         "--no-show-signature",
         "--root",
         "--no-notes",
-        // A rename is a deletion plus the whole file, so a file moved out of an excluded
-        // directory is scanned at its new path. It also spares git the rename search.
-        "--no-renames",
         // shortcut: merges show no diff, so lines only a merge's conflict resolution added are not
         // scanned; parse `--cc` output if that matters.
         "--diff-merges=off",
     ];
     args.extend(PINNED);
     args.extend([spec, "--"]);
-    let mut child = command(root, &args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("cannot read the history of {spec}: cannot run git"))?;
-    // Drain stderr on its own thread so a chatty git cannot block on a full pipe.
-    let stderr = child.stderr.take().map(|mut e| {
-        std::thread::spawn(move || {
-            let mut b = Vec::new();
-            let _ = e.read_to_end(&mut b);
-            b
-        })
-    });
-    let mut reader = BufReader::new(
-        child
-            .stdout
-            .take()
-            .with_context(|| format!("cannot read the history of {spec}"))?,
-    );
-    let (mut commit, mut sources, mut file, mut line) =
-        (String::new(), Vec::new(), Vec::new(), Vec::new());
-    loop {
-        line.clear();
-        let n = reader
-            .read_until(b'\n', &mut line)
-            .with_context(|| format!("cannot read the history of {spec}"))?;
+    let (mut commit, mut sources, mut file) = (String::new(), Vec::new(), Vec::new());
+    // A line over the size cap is cut there: its file is over the cap too and is reported below.
+    lines(root, &args, MAX_FILE_BYTES + 2, |line| {
         // Added lines start with "+", so only git itself writes "commit " or "diff --git " here.
-        let new_commit = n == 0 || line.starts_with(b"commit ");
+        let new_commit = line.starts_with(b"commit ");
         if new_commit || line.starts_with(b"diff --git ") {
             sources.extend(added_source(root, &commit, &file, &keep));
             file.clear();
@@ -217,9 +285,6 @@ pub fn history(
             if !commit.is_empty() {
                 each(&commit, std::mem::take(&mut sources));
             }
-            if n == 0 {
-                break;
-            }
             commit = String::from_utf8_lossy(&line[7..]).trim().to_string();
         } else if file.len() <= MAX_PATCH
             && [&b"diff --git "[..], b"@@ ", b"+"]
@@ -227,18 +292,13 @@ pub fn history(
                 .any(|p| line.starts_with(p))
         {
             // Removed lines are never kept: deleting a big file must not push its additions over a cap.
-            file.extend_from_slice(&line);
+            file.extend_from_slice(line);
         }
-    }
-    let status = child
-        .wait()
-        .with_context(|| format!("cannot read the history of {spec}"))?;
-    let err = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
-    if !status.success() {
-        bail!(
-            "cannot read the history of {spec}: {}",
-            failure(&args, status, &err)
-        );
+    })
+    .with_context(|| format!("cannot read the history of {spec}"))?;
+    sources.extend(added_source(root, &commit, &file, &keep));
+    if !commit.is_empty() {
+        each(&commit, sources);
     }
     Ok(())
 }
@@ -286,11 +346,10 @@ fn added_source(
     {
         return Some(src);
     }
-    let bytes = git(root, &["cat-file", "blob", &format!("{commit}:{path}")]).ok()?;
-    if bytes.len() > MAX_FILE_BYTES {
+    let Some(bytes) = blob(root, &format!("{commit}:{path}")).ok()? else {
         scan::warn_not_scanned(&format!("{path} ({commit})"), "larger than 1 MiB");
         return None;
-    }
+    };
     scan::from_bytes(path, &bytes, Some(ranges))
 }
 
@@ -415,6 +474,18 @@ mod tests {
             MAX_FILE_BYTES + 1
         );
         assert!(added_source(&std::env::temp_dir(), "c", far.as_bytes(), &|_| true).is_none());
+    }
+
+    #[test]
+    fn long_lines_are_cut_not_kept() {
+        let input = [&b"short\n"[..], &vec![b'x'; 100_000], b"\nlast"].concat();
+        let mut r = BufReader::with_capacity(7, &input[..]);
+        let mut buf = Vec::new();
+        let mut seen = Vec::new();
+        while read_line_capped(&mut r, &mut buf, 10).unwrap() {
+            seen.push(String::from_utf8(buf.clone()).unwrap());
+        }
+        assert_eq!(seen, ["short\n", "xxxxxxxxxx", "last"]);
     }
 
     #[test]
