@@ -6,6 +6,7 @@ When the user asks whether a change is safe, before a commit or PR, or to review
 
 - `dewtrap-scan`: scan staged files or the diff against a ref and explain P0/P1 findings.
 - `dewtrap-fix`: fix findings one at a time and re-scan; never suppress without asking.
+- `dewtrap-triage`: try to disprove each finding against the code, rank what survives, report all of them; never hides or raises a finding.
 - `dewtrap-setup`: install the binary, git hooks and a CI workflow (only when asked).
 - `secure-code-review`: manual checklist for what static rules cannot see.
 

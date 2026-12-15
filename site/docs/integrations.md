@@ -1,8 +1,9 @@
 # Integrations
 
-The same four skills ship as a plugin for each coding agent:
+The same five skills ship as a plugin for each coding agent:
 
 - `dewtrap-scan`: scan staged files or the diff against main, summarize by severity, explain P0 and P1 findings.
+- `dewtrap-triage`: try to disprove each finding against the code, rank what survives and report all of them with evidence; it can confirm, explain or lower a finding, never hide one.
 - `dewtrap-fix`: fix findings one by one and re-scan; never suppresses without asking.
 - `dewtrap-setup`: install the binary, git hooks, a CI workflow with SARIF upload, and a baseline.
 - `secure-code-review`: a manual checklist for what static rules miss (LLM output, prompt injection, agent permissions, CI).

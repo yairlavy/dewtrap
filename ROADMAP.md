@@ -5,8 +5,9 @@ Where dewtrap is going, roughly in order. Each item is a set of small pull reque
 ## Now
 
 - **First release (v0.1.0):** prebuilt binaries, install scripts, GitHub Action and agent plugins are ready; publishing the first tag makes them work without a Rust toolchain.
-- **Readable terminal output:** colors, a caret under the match, `NO_COLOR`.
-- **Encodings:** scan UTF-16 files, and stop a single NUL byte from hiding a text file.
+- **Hardening from the December 2026 review** ([docs/research/2026-12-review-and-roadmap.md](docs/research/2026-12-review-and-roadmap.md)): a test that every scan mode finds the same in an all-new file, fuzz targets for the config, suppressions and report escaping, and known misses recorded per rule.
+
+Done since the last edit of this file: readable terminal output (colors, a caret under the match, `NO_COLOR`), and encodings (UTF-16 with a BOM is scanned; one NUL byte no longer hides a text file).
 
 ## Next
 
@@ -18,7 +19,7 @@ Where dewtrap is going, roughly in order. Each item is a set of small pull reque
 
 ## Later
 
-- **AI review layer (optional, off by default):** triage of findings and pull request review through the coding agent you already use, or a local model. The deterministic scanner stays in charge of what is found; a model can only confirm, explain or lower a finding.
+- **AI review layer (optional, off by default):** the first step is the `dewtrap-triage` skill: triage of findings through the coding agent you already use, where a model can only confirm, explain or lower a finding and the deterministic scanner stays in charge of what is found. Still open: measuring its verdicts on the labeled corpus, pull request review, and a local model.
 - **Editor and agent integrations:** a language server for editors, an MCP server for agents, a WebAssembly build.
 - **Cross-file data flow** and a cache for very large repositories.
 
