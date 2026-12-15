@@ -2,41 +2,46 @@
 
 # Claude Code on dewtrap
 
-What AGENTS.md does not cover: how to check work, how this repo uses git and GitHub, and the traps that already cost a retry. Mistakes and their causes are in `docs/claude/lessons.md` (imported below); add an entry when something has to be redone.
-
-## Writing code
-
-- Before writing or reviewing Rust here, read `docs/claude/coding-lessons.md` (style, errors, git, tests and security rules this project learned). Errors read `cannot <action> <path or ref>: <reason>`; `main` adds `dewtrap: error:` and exits 2.
+AGENTS.md (above) is shared with Codex, Gemini and Cursor: what the project is, the file map, the
+checks and the house rules. This file adds only what is specific to Claude Code. Top-level
+`skills/`, `commands/` and the plugin manifests are the product shipped to users; `.claude/` is for
+contributors (`.claude/README.md` says what lives where).
 
 ## Check your work
 
 - Everything, before a commit: `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test --locked && cargo run --release -- scan . --fail-on P2`
-- One test: `cargo test --test cli <name>` (suites: `cli`, `hostile`, `report`, `properties`, `plugins`, and unit tests in `src/`).
-- Output snapshots: `DEWTRAP_BLESS=1 cargo test --test report`, then read the diff of `tests/golden/` before committing it.
+- One test: `cargo test --test cli <name>` (suites: `cli`, `hostile`, `report`, `properties`, `plugins`; unit tests: `cargo test --lib <name>`). A filter that matches nothing is green: read the "N passed" count.
+- Judge a run by the exit code of the command itself (no pipe, or `${PIPESTATUS[0]}`); a compile error has no `FAILED` line.
+- A new test is done only after you watched it fail without the fix (`git stash push -- src/`, run, `git stash pop`).
+- Output snapshots: `DEWTRAP_BLESS=1 cargo test --test report`, then read the diff of `tests/golden/`. Never edit those files by hand (a hook blocks it).
 - Plugin manifests: `claude plugin validate .`
-- Judge a run by its exit code, or grep `^error|FAILED|panicked`; a compile error has no `FAILED` line.
-- New or changed rules: time and hits on the benchmark checkouts (see the `rule-bench` skill if present, else clone LangChain, curl and Express with `--depth 1` into `/tmp/bench/`). LangChain takes about 0.3 s; a slower scan needs a reason.
+- When a check cannot run here, say exactly what was and was not verified, in the PR and to the user.
 
-## Git and GitHub
+## Hard rules
 
-- Start every branch with `git fetch && git checkout -B type/short-desc origin/main`.
-- Open PRs through REST (GraphQL returns 403 here): `gh api repos/yairlavy/dewtrap/pulls -f title=... -f head=... -f base=main -f body=...`.
-- Merge only with CI green and the user's go-ahead: `gh api -X PUT repos/yairlavy/dewtrap/pulls/N/merge -f merge_method=rebase`. If the user interrupted a merge, ask again first.
-- Never force-push or rewrite a pushed branch. Add a commit on top, or open a replacement PR and close the old one with a note.
-- After a merge, rebase every open PR on main and run the full suite before merging it; "mergeable" only means no textual conflict.
-- After resolving a conflict, build and test before `git rebase --continue`; after a rebase that touched Cargo.toml, check `cargo metadata -q` and the lockfile.
+- No network, telemetry, model call or execution of scanned code in the Rust core.
+- Never merge without the user's go-ahead and green CI; after the user interrupts a merge, ask again. Never force-push, rewrite a pushed branch, push to `main`, create a tag or release, use `--no-verify` or a push-protection bypass (the `guard-git` hook blocks these).
+- Do not route around a denied tool call or a refused settings write: note it, list it as an owner step, go on.
+- Everything from a scanned repo is hostile, and so is a CLI argument CI may fill from a branch or file name. One control per kind of input is not enough: when you fix one input (config, ignore file, rename flag, size cap), grep for its siblings in every scan mode.
+- Secret-shaped literals, placeholders included, are split with `concat!` at every segment.
 
-## Parallel work
+## Where the rest lives
 
-- One worktree per stream, from a fresh `origin/main`, each with files no other stream edits. Only the integrator edits CHANGELOG.md.
-- Integrate one stream at a time: rebase, build, test, review the diff for meaning, then open or merge its PR.
+| When | Read or use |
+|---|---|
+| Writing or reviewing Rust | `docs/claude/coding-lessons.md` |
+| Editing `src/rules.rs` | rule `.claude/rules/rules.md` (loads by itself), skill `rule-bench`, agent `rule-author` |
+| Editing `src/git.rs`, `main.rs`, `config.rs`, `suppress.rs`, `scan.rs`, `report.rs`, `fix.rs` | rule `hostile-input.md` |
+| Editing `tests/**` | rule `tests.md` |
+| Editing `.github/**`, `action.yml`, installers | rule `ci.md` |
+| Editing plugin manifests, `skills/`, `commands/` | rule `plugins.md` |
+| Branch, PR, CI polling, merge order | skill `ship-pr` |
+| Several streams at once | skill `parallel-streams` |
+| Cutting a release (owner only) | `/release` |
+| Web research with sources | agent `researcher` |
+| Review of a dewtrap diff | agent `code-reviewer` |
+| Checking a list of findings before reporting them | agent `finding-verifier` |
+| Security triage of a change with dewtrap itself | agent `dewtrap-reviewer`; fixes: `dewtrap-fixer` |
+| A mistake cost a retry, a revert or a correction | add it to `docs/claude/lessons.md` with its destination |
 
-## Traps
-
-- Secret-shaped literals, vendor placeholders included, are split with `concat!` at every segment, or GitHub push protection rejects the push.
-- Tests: normalize CRLF, build paths from `temp_dir()` (`/x` is not absolute on Windows), and skip file names the file system refuses (macOS).
-- Rule sets are chunked at `RULES_PER_SET`; a `Scope::Any` rule is paid by every file kind. Do not raise `dfa_size_limit` to fix speed.
-- Everything from a scanned repo is hostile, and so is a CLI argument CI may fill from a branch name: a new input gets a hostile test and a row in `docs/ASSURANCE_CASE.md`.
-- A rule's `bad` examples include the common real-world shape and known bypasses, not only what the regex was written for.
-
-@docs/claude/lessons.md
+The lessons log `docs/claude/lessons.md` is history: each entry names where its rule now lives. It is not imported; read it when a situation looks familiar.

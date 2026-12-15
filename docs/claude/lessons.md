@@ -1,6 +1,47 @@
 # Lessons
 
-Mistakes made while building dewtrap with Claude Code, each with its cause and the rule that prevents it. Loaded by `CLAUDE.md`. Keep entries short; when a rule moves into `CLAUDE.md`, a skill or a test, delete the entry and say where it went.
+Mistakes made while building dewtrap with Claude Code, each with its cause and the rule that prevents it. This file is the log: it is not loaded into sessions any more. Each rule now lives where it is applied (the table below), and `CLAUDE.md` links here. Add an entry when something has to be redone, and give it a destination in the same change.
+
+## Where each rule lives
+
+| Lesson | Destination |
+|---|---|
+| L1 fetch before branching | skill `ship-pr` step 1; `after-compact` hook reminder |
+| L2 no force-push | hook `guard-git`; skill `ship-pr` step 8 |
+| L3 PRs through REST | skill `ship-pr` step 6 |
+| L4 merge only with go-ahead | `CLAUDE.md` hard rules; skill `ship-pr` step 9 |
+| L5 push protection, `concat!` | `CLAUDE.md` hard rules; hook `guard-git` (bypass link); rule `rules.md` |
+| L6 build before `rebase --continue` | skill `ship-pr` step 10 |
+| L7 Cargo.toml after a rebase | skill `ship-pr` step 10 |
+| L8 re-test every PR after a merge | skill `ship-pr` step 10 |
+| L9 exclusive files per stream | skill `parallel-streams` step 1 |
+| L10 judge by exit code | `CLAUDE.md` "Check your work" |
+| L11 benchmark rule changes | skill `rule-bench`; rule `rules.md` |
+| L12 real-world shapes in examples | rule `rules.md` |
+| L13 say what was not verified | `CLAUDE.md` "Check your work"; rule `plugins.md` |
+| L14 review agent diffs for meaning | agent `code-reviewer`; skill `parallel-streams` step 4 |
+| L15 ASCII word boundaries | rule `rules.md` |
+| L16 set size and scope cost | rule `rules.md`; skill `rule-bench` step 6 |
+| L17 CRLF in tests | rule `tests.md` |
+| L18 Windows paths in tests | rule `tests.md` |
+| L19 names the file system refuses | rule `tests.md` |
+| L20 hostile inputs | rule `hostile-input.md`; `CLAUDE.md` hard rules |
+| L21 self-scan flags own examples | rule `rules.md` |
+| L22 Claude Docs `update` shape | log only (a tool quirk, not about this repo) |
+| L23 scripted edits after rustfmt | log only; the `format-rust` hook keeps files formatted as they are edited |
+| L24 bounded CI polling | skill `ship-pr` step 7; rule `ci.md` |
+| L25 do not route around a denial | `CLAUDE.md` hard rules |
+| L26 shared files in the last stream | skill `ship-pr` step 2; skill `parallel-streams` step 3; `after-compact` hook reminder |
+| L27 settings writes are refused | `CLAUDE.md` hard rules; rule `ci.md` |
+| L28 shared usage limit | skill `parallel-streams` step 5 |
+| L29 sibling inputs | rule `hostile-input.md`; `CLAUDE.md` hard rules |
+| L30 quadratic paths | rule `hostile-input.md`; rule `tests.md` |
+| L31 redaction per line | rule `hostile-input.md` |
+| L32 CRLF and colon names again | rule `tests.md` |
+| L33 pins on rebuilt branches | rule `ci.md` |
+| L34 widening a rule | rule `rules.md`; skill `rule-bench` step 6 |
+| L35 whose memory was measured | agent `finding-verifier` step 3; log |
+| L36 option-like file names | rule `hostile-input.md` |
 
 ## Git and GitHub
 
@@ -97,3 +138,29 @@ I branched from a local `origin/main` that was not fetched after a rebase-merge,
 
 **L25. The classifier blocked installing the Codex and Gemini CLIs.**
 *Rule:* do not route around a denial. Verify another way if one exists, and tell the user what is still unverified.
+
+## December 2026 review (PRs #43 to #52)
+
+**L29. A control covered one input and not its sibling: the config was read from the base in `--diff`, `.dewtrapignore` was not (#43); `--no-renames` was pinned for `--history`, not for `--staged` and `--diff` (#44); the size cap held for files on disk, not for blobs and diff output from git (#44); excludes worked for `scan .`, not for `scan ../proj` or a named file (#47).**
+*Why:* each fix was made at the place the bug was reported, and the same decision lived in a second place. *Rule:* when fixing one input or one scan mode, list every other mode and every sibling input of the same kind and test each.
+
+**L30. Two paths were quadratic on input a pull request controls: every line against every hunk (52 s for a 0.8 MiB file), and a whole-file autofix guard per finding (6 s) (#45).**
+*Why:* the time tests grew one dimension (file size), never two together. *Rule:* per-file work is linear; a hostile time test grows two dimensions at once (lines and hunks, findings and size).
+
+**L31. A secret was redacted in the secret rule's finding and printed in full by a second rule on the same line (#46).**
+*Why:* redaction was decided per finding; the secret belongs to the line. *Rule:* decide redaction per line, where the snippet is made.
+
+**L32. Two of my new tests failed on windows-latest only: one read a checked-in YAML file without normalizing CRLF (L17 again), one wrote `0:x.py`, which on NTFS succeeds as an alternate data stream (#47, #44).**
+*Why:* L17 and L19 were in the log, not at the place tests are written. *Rule:* now in `.claude/rules/tests.md`, which loads when a test file is opened.
+
+**L33. zizmor failed every open pull request with `impostor-commit`, though none touched a workflow (#48).**
+*Why:* `dtolnay/rust-toolchain` was pinned to SHAs on its `stable` and `nightly` branches, which are rebuilt on each Rust release, so the commits left every ref. *Rule:* pin to a commit on a long-lived branch or a release tag; when a check fails on a PR that did not touch its subject, look upstream first.
+
+**L34. Widening SEC-006 to any name prefix added three false positives on Juice Shop (i18n keys, a constant holding a UUID) before the benchmark caught it (#50).**
+*Rule:* run the benchmark on the vulnerable apps too, read every new hit, and narrow until they are mostly real; record the forms still missed in the PR.
+
+**L35. I first measured memory with `RUSAGE_CHILDREN`, which includes the `git` child: after the fix it still showed 577 MB although dewtrap itself used 19 MB.**
+*Rule:* say whose memory a number is; read the process's own `VmHWM`, and report the child's separately.
+
+**L36. The pre-commit framework appends file names to the command, so a tracked file named `--write-baseline=x` was read as an option and the hook passed (#47).**
+*Rule:* wherever another tool appends file names to a dewtrap command, the arguments end with `--`.
