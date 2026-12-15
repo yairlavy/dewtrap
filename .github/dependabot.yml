@@ -15,8 +15,10 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
-    # Pinned to the SHA of its `stable` / `nightly` branch, not a release tag: Dependabot cannot
-    # tell the branches apart and once put the stable SHA under a `# nightly` comment (#37).
+    # Pinned to a commit on `master`, with `toolchain: stable` or `nightly` as an input. The
+    # `stable` and `nightly` branches are rebuilt on every Rust release, which orphans a SHA
+    # pinned to them (zizmor then reports an impostor commit), and Dependabot cannot tell those
+    # branches apart (#37). Bump this pin by hand.
     ignore:
       - dependency-name: dtolnay/rust-toolchain
     groups:
