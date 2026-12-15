@@ -131,13 +131,34 @@ impl Engine {
         if candidates.is_empty() {
             return Vec::new();
         }
+        // Lines and ranges both go up, so one cursor finds each line's range: searching every
+        // range for every line took a minute on a diff with 200,000 hunks.
+        let sorted;
+        let added = match &src.added {
+            Some(ranges) if ranges.is_sorted() => Some(ranges.as_slice()),
+            Some(ranges) => {
+                sorted = {
+                    let mut v = ranges.clone();
+                    v.sort_unstable();
+                    v
+                };
+                Some(sorted.as_slice())
+            }
+            None => None,
+        };
+        let mut next = 0; // the first range that does not end before the current line
+        // The whole-file part of an autofix guard, asked once per rule, not once per finding.
+        let mut fix_allowed: Vec<(&str, bool)> = Vec::new();
         let mut out = Vec::new();
         for (n, line) in src.text.lines().enumerate() {
             let line_no = n + 1;
-            if let Some(added) = &src.added
-                && !added.iter().any(|&(a, b)| (a..=b).contains(&line_no))
-            {
-                continue;
+            if let Some(added) = added {
+                while added.get(next).is_some_and(|r| r.1 < line_no) {
+                    next += 1;
+                }
+                if added.get(next).is_none_or(|r| r.0 > line_no) {
+                    continue;
+                }
             }
             for &i in &candidates {
                 let rule = &RULES[i];
@@ -150,6 +171,14 @@ impl Engine {
                 {
                     continue;
                 }
+                let fix_allowed = match fix_allowed.iter().find(|(id, _)| *id == rule.id) {
+                    Some(&(_, ok)) => ok,
+                    None => {
+                        let ok = crate::fix::file_allows(rule.id, &src.text);
+                        fix_allowed.push((rule.id, ok));
+                        ok
+                    }
+                };
                 out.push(Finding {
                     rule_id: rule.id,
                     severity: rule.severity,
@@ -162,7 +191,7 @@ impl Engine {
                     fingerprint: fingerprint(rule.id, &src.path, line),
                     commit: None,
                     span: span(rule, line, m.start(), m.end()),
-                    fixable: crate::fix::fix_line(rule.id, &src.text, line).is_some(),
+                    fixable: fix_allowed && crate::fix::rewrite(rule.id, line).is_some(),
                 });
             }
         }
@@ -434,6 +463,25 @@ mod tests {
         s.added = Some(vec![(2, 2)]);
         let f = Engine::new().scan(&s);
         assert_eq!(f.iter().map(|f| f.line).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn added_ranges_in_any_order_or_overlapping_select_the_same_lines() {
+        let text = "eval(a)\n".repeat(12);
+        let lines = |added: Vec<(usize, usize)>| {
+            let mut s = src("a.py", &text);
+            s.added = Some(added);
+            let found = Engine::new().scan(&s);
+            found.iter().map(|f| f.line).collect::<Vec<_>>()
+        };
+        assert_eq!(lines(vec![(2, 3), (7, 7), (11, 40)]), [2, 3, 7, 11, 12]);
+        assert_eq!(lines(vec![(11, 40), (7, 7), (2, 3)]), [2, 3, 7, 11, 12]);
+        assert_eq!(
+            lines(vec![(1, 9), (2, 3), (5, 4)]),
+            (1..=9).collect::<Vec<_>>()
+        );
+        assert_eq!(lines(vec![(1, 2), (1, 5), (9, 8)]), [1, 2, 3, 4, 5]);
+        assert_eq!(lines(vec![]), Vec::<usize>::new());
     }
 
     #[test]
