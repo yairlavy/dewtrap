@@ -131,13 +131,34 @@ impl Engine {
         if candidates.is_empty() {
             return Vec::new();
         }
+        // Lines and ranges both go up, so one cursor finds each line's range: searching every
+        // range for every line took a minute on a diff with 200,000 hunks.
+        let sorted;
+        let added = match &src.added {
+            Some(ranges) if ranges.is_sorted() => Some(ranges.as_slice()),
+            Some(ranges) => {
+                sorted = {
+                    let mut v = ranges.clone();
+                    v.sort_unstable();
+                    v
+                };
+                Some(sorted.as_slice())
+            }
+            None => None,
+        };
+        let mut next = 0; // the first range that does not end before the current line
+        // The whole-file part of an autofix guard, asked once per rule, not once per finding.
+        let mut fix_allowed: Vec<(&str, bool)> = Vec::new();
         let mut out = Vec::new();
         for (n, line) in src.text.lines().enumerate() {
             let line_no = n + 1;
-            if let Some(added) = &src.added
-                && !added.iter().any(|&(a, b)| (a..=b).contains(&line_no))
-            {
-                continue;
+            if let Some(added) = added {
+                while added.get(next).is_some_and(|r| r.1 < line_no) {
+                    next += 1;
+                }
+                if added.get(next).is_none_or(|r| r.0 > line_no) {
+                    continue;
+                }
             }
             for &i in &candidates {
                 let rule = &RULES[i];
@@ -150,6 +171,14 @@ impl Engine {
                 {
                     continue;
                 }
+                let fix_allowed = match fix_allowed.iter().find(|(id, _)| *id == rule.id) {
+                    Some(&(_, ok)) => ok,
+                    None => {
+                        let ok = crate::fix::file_allows(rule.id, &src.text);
+                        fix_allowed.push((rule.id, ok));
+                        ok
+                    }
+                };
                 out.push(Finding {
                     rule_id: rule.id,
                     severity: rule.severity,
@@ -162,11 +191,27 @@ impl Engine {
                     fingerprint: fingerprint(rule.id, &src.path, line),
                     commit: None,
                     span: span(rule, line, m.start(), m.end()),
-                    fixable: crate::fix::fix_line(rule.id, &src.text, line).is_some(),
+                    fixable: fix_allowed && crate::fix::rewrite(rule.id, line).is_some(),
                 });
             }
         }
+        redact_secret_lines(&mut out);
         out
+    }
+}
+
+/// A line that holds a secret is redacted in every finding on it, not only in the secret rule's
+/// own: `get(url, verify=False, headers={"Authorization": "Bearer ghp_..."})` is also a WEB-001
+/// finding, and its snippet printed the token in every report. `findings` are in line order.
+fn redact_secret_lines(findings: &mut [Finding]) {
+    let secret = |f: &Finding| RULES.iter().any(|r| r.id == f.rule_id && r.is_secret());
+    for line in findings.chunk_by_mut(|a, b| a.line == b.line) {
+        if let Some(redacted) = line.iter().find(|f| secret(f)).map(|f| f.snippet.clone()) {
+            for f in line {
+                f.snippet.clone_from(&redacted);
+                f.span = None;
+            }
+        }
     }
 }
 
@@ -421,6 +466,25 @@ mod tests {
     }
 
     #[test]
+    fn added_ranges_in_any_order_or_overlapping_select_the_same_lines() {
+        let text = "eval(a)\n".repeat(12);
+        let lines = |added: Vec<(usize, usize)>| {
+            let mut s = src("a.py", &text);
+            s.added = Some(added);
+            let found = Engine::new().scan(&s);
+            found.iter().map(|f| f.line).collect::<Vec<_>>()
+        };
+        assert_eq!(lines(vec![(2, 3), (7, 7), (11, 40)]), [2, 3, 7, 11, 12]);
+        assert_eq!(lines(vec![(11, 40), (7, 7), (2, 3)]), [2, 3, 7, 11, 12]);
+        assert_eq!(
+            lines(vec![(1, 9), (2, 3), (5, 4)]),
+            (1..=9).collect::<Vec<_>>()
+        );
+        assert_eq!(lines(vec![(1, 2), (1, 5), (9, 8)]), [1, 2, 3, 4, 5]);
+        assert_eq!(lines(vec![]), Vec::<usize>::new());
+    }
+
+    #[test]
     fn inline_suppression() {
         let e = Engine::new();
         assert!(
@@ -450,6 +514,33 @@ mod tests {
         let line = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"");
         let f = Engine::new().scan(&src("a.py", line));
         assert!(!f[0].snippet.contains("Q3XB4ZC7"), "{}", f[0].snippet);
+    }
+
+    #[test]
+    fn a_secret_is_redacted_in_every_finding_on_its_line() {
+        let token = concat!("ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        let text = format!(
+            "eval(x)\nrequests.get(url, verify=False, headers={{\"Authorization\": \"Bearer {token}\"}})\n"
+        );
+        let found = Engine::new().scan(&src("a.py", &text));
+        let ids: Vec<_> = found.iter().map(|f| (f.line, f.rule_id)).collect();
+        assert_eq!(ids, [(1, "INJ-005"), (2, "SEC-004"), (2, "WEB-001")]);
+        // The line without a secret keeps its snippet and caret.
+        assert_eq!(found[0].snippet, "eval(x)");
+        assert!(found[0].span.is_some());
+        for f in &found[1..] {
+            assert_eq!(f.snippet, "requests.get… (redacted)", "{}", f.rule_id);
+            assert_eq!(f.span, None, "{}", f.rule_id);
+        }
+        for report in [
+            crate::report::text(&found, false),
+            crate::report::json(&found, &[]),
+            crate::report::sarif(&found),
+            crate::report::markdown(&found),
+            crate::report::github(&found),
+        ] {
+            assert!(!report.contains("a1B2c3D4"), "{report}");
+        }
     }
 
     #[test]

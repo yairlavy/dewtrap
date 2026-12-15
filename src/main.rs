@@ -229,7 +229,7 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
             Some(base) => load_base_config(args, &root, base)?,
             None => load_config(args, &root)?,
         };
-        let ignore = ignore_file(&root);
+        let ignore = ignore_file(&root, args.diff.as_deref())?;
         let target = match &args.diff {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
@@ -328,11 +328,13 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
 /// turn off the rules that scan them. A single rev uses the working tree's config, as --staged does.
 fn history(args: &ScanArgs, engine: &Engine, spec: &str) -> Result<(Vec<Finding>, Option<Config>)> {
     let root = git::root()?;
-    let config = match spec.split_once("..") {
-        Some((base, _)) if !base.is_empty() => load_base_config(args, &root, base)?,
-        _ => load_config(args, &root)?,
+    let base = spec.split_once("..").map(|(base, _)| base);
+    let base = base.filter(|b| !b.is_empty());
+    let config = match base {
+        Some(base) => load_base_config(args, &root, base)?,
+        None => load_config(args, &root)?,
     };
-    let ignore = ignore_file(&root);
+    let ignore = ignore_file(&root, base)?;
     let mut findings = Vec::new();
     // Each commit's sources are scanned at once and dropped, so only findings pile up.
     git::history(
@@ -372,10 +374,28 @@ fn fails(findings: &[Finding], threshold: Severity) -> bool {
     findings.iter().any(|f| f.severity <= threshold)
 }
 
-fn ignore_file(root: &Path) -> Gitignore {
+/// The root `.dewtrapignore` for a git-mode scan. With a `base` (--diff, or a --history range) it
+/// is read where HEAD forked from the base, like the config: the change under review must not be
+/// able to list its own files as ignored.
+fn ignore_file(root: &Path, base: Option<&str>) -> Result<Gitignore> {
     let mut b = GitignoreBuilder::new(root);
-    b.add(root.join(IGNORE_FILE)); // a missing file just adds no patterns
-    b.build().unwrap_or_else(|_| Gitignore::empty())
+    match base {
+        None => {
+            b.add(root.join(IGNORE_FILE)); // a missing file just adds no patterns
+        }
+        Some(base) => {
+            let at_base = git::file_at_fork(root, base, IGNORE_FILE)?;
+            if std::fs::read(root.join(IGNORE_FILE)).ok() != at_base {
+                eprintln!(
+                    "dewtrap: warning: {IGNORE_FILE} differs from the base ({base}); using the base version"
+                );
+            }
+            for line in String::from_utf8_lossy(&at_base.unwrap_or_default()).lines() {
+                let _ = b.add_line(None, line); // a bad pattern is skipped, as when read from disk
+            }
+        }
+    }
+    Ok(b.build().unwrap_or_else(|_| Gitignore::empty()))
 }
 
 /// Walks paths honoring .gitignore, .dewtrapignore and the config's excludes. Hidden files are
