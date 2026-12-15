@@ -11,7 +11,7 @@
 use crate::report::printable;
 use crate::scan::{self, Finding, MAX_FILE_BYTES, Source};
 use regex::Regex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -22,8 +22,10 @@ use std::sync::OnceLock;
 pub struct Autofix {
     /// Regex and replacement (`${1}` for groups) pairs, applied in order to the flagged line only.
     pub edits: &'static [(&'static str, &'static str)],
-    /// The fix applies only when this returns true for (whole file text, line).
-    pub guard: Option<fn(&str, &str) -> bool>,
+    /// The fix applies only in a file whose whole text passes this.
+    pub file_guard: Option<fn(&str) -> bool>,
+    /// The fix applies only to a line that passes this.
+    pub line_guard: Option<fn(&str) -> bool>,
 }
 
 /// The rules that have an autofix, by rule ID. `rules::tests` checks that each one turns a `bad`
@@ -38,7 +40,8 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                 r"\byaml\.load(\((?:[^(),]|\([^()]*\))*\))",
                 "yaml.safe_load${1}",
             )],
-            guard: Some(not_ruamel),
+            file_guard: Some(not_ruamel),
+            line_guard: None,
         },
     ),
     (
@@ -53,7 +56,8 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                 ),
             ],
             // jwt.decode(token, verify=False) is usually a deliberate peek at the claims.
-            guard: Some(not_jwt),
+            file_guard: None,
+            line_guard: Some(not_jwt),
         },
     ),
     (
@@ -64,7 +68,8 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                 r"(\b(?:log|logger|logging|_log)\.(?:error|critical|warning)\(\s*)(?:str\(\s*(e|err|exc|ex|error|exception)\s*\)|(e|err|exc|ex|error|exception))\s*\)",
                 "${1}${2}${3}, exc_info=True)",
             )],
-            guard: None,
+            file_guard: None,
+            line_guard: None,
         },
     ),
     (
@@ -86,7 +91,8 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                 ),
                 (r"(\bhttp\.sslVerify\s+)false\b", "${1}true"),
             ],
-            guard: None,
+            file_guard: None,
+            line_guard: None,
         },
     ),
     (
@@ -96,7 +102,8 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                 (r#"(\bstrict-ssl["']?\s*[=:\s]\s*["']?)false\b"#, "${1}true"),
                 (r"(\benableStrictSsl:\s*)false\b", "${1}true"),
             ],
-            guard: None,
+            file_guard: None,
+            line_guard: None,
         },
     ),
     (
@@ -106,7 +113,8 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                 r#"("enableAllProjectMcpServers"\s*:\s*)true\b"#,
                 "${1}false",
             )],
-            guard: None,
+            file_guard: None,
+            line_guard: None,
         },
     ),
     (
@@ -123,17 +131,18 @@ pub static AUTOFIXES: &[(&str, Autofix)] = &[
                     "${1}TLSv1.2${2}",
                 ),
             ],
-            guard: None,
+            file_guard: None,
+            line_guard: None,
         },
     ),
 ];
 
 /// ruamel.yaml's `YAML().load` is safe by default and has no `safe_load`.
-fn not_ruamel(file: &str, _line: &str) -> bool {
+fn not_ruamel(file: &str) -> bool {
     !file.contains("ruamel") && !file.contains("YAML(")
 }
 
-fn not_jwt(_file: &str, line: &str) -> bool {
+fn not_jwt(line: &str) -> bool {
     !line.contains("jwt")
 }
 
@@ -157,11 +166,28 @@ fn compiled() -> &'static Compiled {
     })
 }
 
-/// `line` with the rule's autofix applied; `None` when the rule has none, its guard refuses, or it
+/// Whether the rule's whole-file guard allows its autofix in `file`. This reads the whole file,
+/// so a caller with many findings asks once per rule and file, then calls [`rewrite`] per line:
+/// asking per finding made a file of 80,000 `yaml.load` lines take 6 s instead of 0.4 s.
+pub fn file_allows(rule_id: &str, file: &str) -> bool {
+    compiled()
+        .iter()
+        .find(|(id, ..)| *id == rule_id)
+        .is_none_or(|(_, fix, _)| fix.file_guard.is_none_or(|g| g(file)))
+}
+
+/// `line` with the rule's autofix applied; `None` when the rule has none, a guard refuses, or it
 /// changes nothing. `file` is the whole text the line comes from.
 pub fn fix_line(rule_id: &str, file: &str, line: &str) -> Option<String> {
+    file_allows(rule_id, file)
+        .then(|| rewrite(rule_id, line))
+        .flatten()
+}
+
+/// [`fix_line`] without the whole-file guard: the caller has asked [`file_allows`].
+pub fn rewrite(rule_id: &str, line: &str) -> Option<String> {
     let (_, fix, edits) = compiled().iter().find(|(id, ..)| *id == rule_id)?;
-    if fix.guard.is_some_and(|g| !g(file, line)) {
+    if fix.line_guard.is_some_and(|g| !g(line)) {
         return None;
     }
     let mut out = line.to_string();
@@ -286,12 +312,13 @@ fn plan_file(
     let ranges = line_ranges(text);
     let mut edited: BTreeMap<usize, String> = BTreeMap::new();
     let mut count = 0;
-    let mut seen = Vec::new();
+    // Sets and one guard call per rule: a file can hold tens of thousands of fixable findings.
+    let mut seen = BTreeSet::new();
+    let mut allowed: BTreeMap<&str, bool> = BTreeMap::new();
     for f in found {
-        if seen.contains(&(f.line, f.rule_id)) {
+        if !seen.insert((f.line, f.rule_id)) {
             continue;
         }
-        seen.push((f.line, f.rule_id));
         let Some(&(start, end)) = ranges.get(f.line.wrapping_sub(1)) else {
             return Err("it changed since it was scanned");
         };
@@ -300,7 +327,10 @@ fn plan_file(
             return Err("it changed since it was scanned");
         }
         let current = edited.get(&f.line).map_or(line, String::as_str);
-        if let Some(new) = fix_line(f.rule_id, text, current) {
+        let allowed = *allowed
+            .entry(f.rule_id)
+            .or_insert_with(|| file_allows(f.rule_id, text));
+        if allowed && let Some(new) = rewrite(f.rule_id, current) {
             edited.insert(f.line, new);
             count += 1;
         }
