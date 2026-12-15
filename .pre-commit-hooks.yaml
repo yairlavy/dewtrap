@@ -4,5 +4,9 @@
   name: dewtrap
   description: Fast local scan for secrets, injection and AI-era risks
   entry: dewtrap scan
+  # pre-commit appends the changed file names. Without "--" a file named `--write-baseline=x`
+  # or `--fail-on=P0` in a pull request is read as an option and switches the check off. If you
+  # set your own args, end them with "--" too.
+  args: ["--"]
   language: rust
   types: [text]

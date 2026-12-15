@@ -1,7 +1,7 @@
 target/
 
-# Local Claude Code workspace for this repo (skills, path rules, settings). Not shared.
-.claude/*
-# Except the subagents the plugin ships (see .claude-plugin/marketplace.json).
-!.claude/agents/
+# Shared Claude Code setup for people working ON dewtrap lives in .claude/ (see .claude/README.md).
+# Personal overrides stay local.
+.claude/settings.local.json
+.claude/agent-memory-local/
 CLAUDE.local.md

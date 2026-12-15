@@ -7,6 +7,7 @@ dewtrap ships Claude Code skills and subagents in its own `.claude/` folder. Cop
 | Path | Kind | Use |
 |------|------|-----|
 | `skills/dewtrap-scan/SKILL.md` | skill | `/dewtrap-scan [ref]`: scan staged files or the diff vs main, summarize by severity, explain P0/P1 |
+| `skills/dewtrap-triage/SKILL.md` | skill | `/dewtrap-triage [findings.json \| ref]`: try to disprove each finding, rank what survives, report all with evidence; only confirms, explains or lowers |
 | `skills/dewtrap-fix/SKILL.md` | skill | `/dewtrap-fix [findings.json \| ref]`: fix findings one by one and re-scan; never suppresses without asking |
 | `skills/dewtrap-setup/SKILL.md` | skill | `/dewtrap-setup`: install the binary, git hooks, CI workflow with SARIF upload, baseline. Manual only (`disable-model-invocation: true`) |
 | `skills/secure-code-review/SKILL.md` | skill | `/secure-code-review [ref]`: manual checklist for what static rules miss (LLM output, prompt injection, agent permissions, CI) |

@@ -10,7 +10,7 @@
       "name": "dewtrap",
       "displayName": "dewtrap",
       "source": "./",
-      "description": "Scan the current change with dewtrap, fix findings one at a time, set up hooks and CI, and run a security review checklist. Includes a read-only reviewer agent, a fixer agent and a rule-author agent.",
+      "description": "Scan the current change with dewtrap, triage and fix findings one at a time, set up hooks and CI, and run a security review checklist. Includes a read-only reviewer agent, a fixer agent and a rule-author agent.",
       "version": "0.1.0",
       "author": { "name": "Yair Lavy", "url": "https://github.com/yairlavy" },
       "homepage": "https://github.com/yairlavy/dewtrap",
@@ -20,6 +20,7 @@
       "skills": [
         "./skills/dewtrap-scan",
         "./skills/dewtrap-fix",
+        "./skills/dewtrap-triage",
         "./skills/dewtrap-setup",
         "./skills/secure-code-review"
       ],
