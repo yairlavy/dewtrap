@@ -102,6 +102,8 @@ repos:
       - id: dewtrap
 ```
 
+The hook passes `--` before the file names, so a file named like an option is scanned as a file. If you set your own `args`, end them with `--`.
+
 ## GitHub Action
 
 Scan the lines each pull request adds, post the report to the job summary, and show findings in code scanning:
