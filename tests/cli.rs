@@ -136,6 +136,55 @@ fn ignore_file_and_hook_install() {
     assert_eq!(dewtrap(&dir, &["hook", "install"]).status.code(), Some(2)); // refuses to overwrite
 }
 
+/// With nothing to compare against, the pre-push hook lets the push through, and used to do so
+/// without a word: a check that did not run read as a check that passed.
+#[cfg(unix)]
+#[test]
+fn pre_push_hook_says_when_it_has_nothing_to_compare_with() {
+    let dir = repo("pre-push-no-upstream");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "one"]);
+    assert!(
+        dewtrap(&dir, &["hook", "install", "--pre-push"])
+            .status
+            .success()
+    );
+    std::fs::remove_file(dir.join(".git/hooks/pre-commit")).unwrap(); // not under test here
+    let hook = dir.join(".git/hooks/pre-push");
+    let run = || {
+        // The hook calls `dewtrap` by name: put this build first on PATH.
+        let bin = Path::new(env!("CARGO_BIN_EXE_dewtrap")).parent().unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        Command::new(&hook)
+            .current_dir(&dir)
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("warning: pre-push: nothing scanned"), "{err}");
+
+    // With something to compare against it scans, and blocks the push on the finding.
+    git(&dir, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+    std::fs::write(dir.join("b.py"), "eval(y)\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "two"]);
+    let out = run();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(
+        all.contains("b.py") && !all.contains("nothing scanned"),
+        "{all}"
+    );
+}
+
 #[test]
 fn errors_exit_with_2() {
     let dir = repo("err");
