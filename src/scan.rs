@@ -11,6 +11,14 @@ use std::sync::OnceLock;
 /// Files larger than this are skipped: generated bundles and data dumps, not hand-written code.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
 
+/// Most findings one rule reports in one file. A generated or hostile file that repeats one
+/// pattern on every line gave about 100,000 findings per MiB, all held in memory and printed.
+/// The cap is per rule, not per file, so filling a file with one finding cannot hide another
+/// rule's; a warning on stderr names the file and the rule.
+/// shortcut: findings past the cap are not reported even when a baseline hides the first 1,000;
+/// count after the baseline if a legacy file ever needs it.
+pub const MAX_FINDINGS_PER_RULE: usize = 1000;
+
 /// One rule match on one line. Serialized as is into the JSON report.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
@@ -157,6 +165,7 @@ impl Engine {
         let mut next = 0; // the first range that does not end before the current line
         // The whole-file part of an autofix guard, asked once per rule, not once per finding.
         let mut fix_allowed: Vec<(&str, bool)> = Vec::new();
+        let mut counts = vec![0; candidates.len()];
         let mut out = Vec::new();
         for (n, line) in src.text.lines().enumerate() {
             let line_no = n + 1;
@@ -168,8 +177,11 @@ impl Engine {
                     continue;
                 }
             }
-            for &i in &candidates {
+            for (c, &i) in candidates.iter().enumerate() {
                 let rule = &RULES[i];
+                if counts[c] > MAX_FINDINGS_PER_RULE {
+                    continue;
+                }
                 let Some(m) = self.patterns[i].find(line) else {
                     continue;
                 };
@@ -177,6 +189,15 @@ impl Engine {
                     || rule.validate.is_some_and(|v| !v(m.as_str()))
                     || suppress::suppressed(line, rule.id, self.today, self.require_reason)
                 {
+                    continue;
+                }
+                counts[c] += 1;
+                if counts[c] > MAX_FINDINGS_PER_RULE {
+                    eprintln!(
+                        "dewtrap: warning: {}: more than {MAX_FINDINGS_PER_RULE} {} findings; the rest are not reported",
+                        crate::report::printable(&src.path),
+                        rule.id
+                    );
                     continue;
                 }
                 // Where the reported code starts: after the `pre` group and any spaces, so the
@@ -361,8 +382,8 @@ pub fn warn_not_scanned(path: &str, why: &str) {
     );
 }
 
-/// Decodes file bytes for scanning (UTF-8, UTF-8 with BOM, or UTF-16 with BOM, lossily); `None`
-/// for oversized or binary content.
+/// Decodes file bytes for scanning (UTF-8, UTF-8 with BOM, or UTF-16 with or without BOM,
+/// lossily); `None` for oversized or binary content.
 pub fn from_bytes(
     path: String,
     bytes: &[u8],
@@ -374,9 +395,14 @@ pub fn from_bytes(
     let text = match bytes {
         [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes)?,
         [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes)?,
-        _ if is_binary(bytes) => return None,
-        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-            .into_owned(),
+        // UTF-16 without a BOM is half NULs: decode it. A long file looked binary and was skipped,
+        // a short one was read as UTF-8 with a NUL between any two letters, where no rule matches.
+        _ => match utf16_without_bom(bytes) {
+            Some(unit) => utf16(bytes, unit)?,
+            None if is_binary(bytes) => return None,
+            None => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+                .into_owned(),
+        },
     };
     Some(Source { path, text, added })
 }
@@ -387,6 +413,25 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
     (!is_binary(text.as_bytes())).then_some(text)
+}
+
+/// The byte order of UTF-16 text that has no BOM (what PowerShell 5's `>` and some Windows tools
+/// write): in the first 8 KiB more than half of the code units have a NUL in one byte, and
+/// almost none in the other. UTF-32 and NUL padding have NULs on both sides and stay binary.
+/// shortcut: only text that is mostly Latin-1 is recognized; other scripts in BOM-less UTF-16
+/// are still skipped as binary.
+pub(crate) fn utf16_without_bom(bytes: &[u8]) -> Option<fn([u8; 2]) -> u16> {
+    let sample = &bytes[..bytes.len().min(8192)];
+    let units = sample.len() / 2;
+    let nuls = |at: usize| sample.chunks_exact(2).filter(|p| p[at] == 0).count();
+    let (first, second) = (nuls(0), nuls(1));
+    if second * 2 > units && first * 16 <= units {
+        Some(u16::from_le_bytes)
+    } else if first * 2 > units && second * 16 <= units {
+        Some(u16::from_be_bytes)
+    } else {
+        None
+    }
 }
 
 /// Magic numbers that no source file can start with (each holds a control or non-UTF-8 byte), so
@@ -613,6 +658,31 @@ mod tests {
     }
 
     #[test]
+    fn findings_are_capped_per_rule_so_one_rule_cannot_hide_another() {
+        let key = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"\n");
+        let text = format!(
+            "{}{key}{}",
+            "eval(x)\n".repeat(MAX_FINDINGS_PER_RULE + 500),
+            "eval(x)  # dewtrap:ignore\n".repeat(10)
+        );
+        let found = Engine::new().scan(&src("a.py", &text));
+        let count = |id: &str| found.iter().filter(|f| f.rule_id == id).count();
+        assert_eq!(count("INJ-005"), MAX_FINDINGS_PER_RULE);
+        // The secret after the flood is still reported, on its own line.
+        assert_eq!(count("SEC-001"), 1);
+        assert_eq!(
+            found.last().map(|f| f.line),
+            Some(MAX_FINDINGS_PER_RULE + 501)
+        );
+        // At the cap exactly, nothing is cut.
+        let text = "eval(x)\n".repeat(MAX_FINDINGS_PER_RULE);
+        assert_eq!(
+            Engine::new().scan(&src("a.py", &text)).len(),
+            MAX_FINDINGS_PER_RULE
+        );
+    }
+
+    #[test]
     fn fingerprint_ignores_indentation_but_not_content() {
         assert_eq!(
             fingerprint("X", "a", "  eval(x)"),
@@ -642,7 +712,10 @@ mod tests {
             })
             .collect();
         assert!(skipped(&noise));
-        assert!(skipped(&b"a\0".repeat(100)));
+        assert!(skipped(&b"a\0\0".repeat(100)));
+        // UTF-32 without a BOM is not UTF-16: NULs on both sides of every unit.
+        assert!(skipped(&b"a\0\0\0".repeat(100)));
+        assert!(skipped(&b"\0\0\0a".repeat(100)));
         assert!(!skipped(b"// \0\neval(x)\n"));
         // UTF-32 LE: its BOM starts like UTF-16 LE, but the decoded text is half NULs.
         assert!(skipped(
@@ -675,6 +748,8 @@ mod tests {
                 b.extend(if be { u.to_be_bytes() } else { u.to_le_bytes() });
             }
             assert_eq!(found("a.py", &b), [(1, 8), (2, 1)], "be={be}");
+            // Without the BOM the file is half NULs; it was skipped as binary, secret and all.
+            assert_eq!(found("a.py", &b[2..]), [(1, 8), (2, 1)], "no BOM, be={be}");
         }
     }
 }
