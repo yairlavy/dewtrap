@@ -11,6 +11,14 @@ use std::sync::OnceLock;
 /// Files larger than this are skipped: generated bundles and data dumps, not hand-written code.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
 
+/// Most findings one rule reports in one file. A generated or hostile file that repeats one
+/// pattern on every line gave about 100,000 findings per MiB, all held in memory and printed.
+/// The cap is per rule, not per file, so filling a file with one finding cannot hide another
+/// rule's; a warning on stderr names the file and the rule.
+/// shortcut: findings past the cap are not reported even when a baseline hides the first 1,000;
+/// count after the baseline if a legacy file ever needs it.
+pub const MAX_FINDINGS_PER_RULE: usize = 1000;
+
 /// One rule match on one line. Serialized as is into the JSON report.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
@@ -157,6 +165,7 @@ impl Engine {
         let mut next = 0; // the first range that does not end before the current line
         // The whole-file part of an autofix guard, asked once per rule, not once per finding.
         let mut fix_allowed: Vec<(&str, bool)> = Vec::new();
+        let mut counts = vec![0; candidates.len()];
         let mut out = Vec::new();
         for (n, line) in src.text.lines().enumerate() {
             let line_no = n + 1;
@@ -168,8 +177,11 @@ impl Engine {
                     continue;
                 }
             }
-            for &i in &candidates {
+            for (c, &i) in candidates.iter().enumerate() {
                 let rule = &RULES[i];
+                if counts[c] > MAX_FINDINGS_PER_RULE {
+                    continue;
+                }
                 let Some(m) = self.patterns[i].find(line) else {
                     continue;
                 };
@@ -177,6 +189,15 @@ impl Engine {
                     || rule.validate.is_some_and(|v| !v(m.as_str()))
                     || suppress::suppressed(line, rule.id, self.today, self.require_reason)
                 {
+                    continue;
+                }
+                counts[c] += 1;
+                if counts[c] > MAX_FINDINGS_PER_RULE {
+                    eprintln!(
+                        "dewtrap: warning: {}: more than {MAX_FINDINGS_PER_RULE} {} findings; the rest are not reported",
+                        crate::report::printable(&src.path),
+                        rule.id
+                    );
                     continue;
                 }
                 // Where the reported code starts: after the `pre` group and any spaces, so the
@@ -634,6 +655,31 @@ mod tests {
         ] {
             assert!(!report.contains("a1B2c3D4"), "{report}");
         }
+    }
+
+    #[test]
+    fn findings_are_capped_per_rule_so_one_rule_cannot_hide_another() {
+        let key = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"\n");
+        let text = format!(
+            "{}{key}{}",
+            "eval(x)\n".repeat(MAX_FINDINGS_PER_RULE + 500),
+            "eval(x)  # dewtrap:ignore\n".repeat(10)
+        );
+        let found = Engine::new().scan(&src("a.py", &text));
+        let count = |id: &str| found.iter().filter(|f| f.rule_id == id).count();
+        assert_eq!(count("INJ-005"), MAX_FINDINGS_PER_RULE);
+        // The secret after the flood is still reported, on its own line.
+        assert_eq!(count("SEC-001"), 1);
+        assert_eq!(
+            found.last().map(|f| f.line),
+            Some(MAX_FINDINGS_PER_RULE + 501)
+        );
+        // At the cap exactly, nothing is cut.
+        let text = "eval(x)\n".repeat(MAX_FINDINGS_PER_RULE);
+        assert_eq!(
+            Engine::new().scan(&src("a.py", &text)).len(),
+            MAX_FINDINGS_PER_RULE
+        );
     }
 
     #[test]
