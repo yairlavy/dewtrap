@@ -38,7 +38,7 @@ fn parse_day(s: &str) -> Option<Day> {
 
 /// Whether a `dewtrap:ignore` comment on `line` silences rule `id` on `today`.
 ///
-/// Without IDs (or when free text comes first) it silences every rule. A suppression past its
+/// Without IDs (or when free text comes first) it silences every rule. IDs match in any case. A suppression past its
 /// `expires` date, or with a malformed one, silences nothing, and so does one without a
 /// `reason="..."` when `require_reason` is set.
 pub(crate) fn suppressed(line: &str, id: &str, today: Day, require_reason: bool) -> bool {
@@ -56,18 +56,31 @@ pub(crate) fn suppressed(line: &str, id: &str, today: Day, require_reason: bool)
     if require_reason && reason.is_none_or(|r| r.trim().is_empty()) {
         return false;
     }
-    let mut ids = Vec::new();
+    // The IDs come first; what follows them is free text, where a word such as `well-known` or a
+    // rule named in passing is not an ID.
+    let (mut ids, mut listing) = (Vec::new(), true);
     for t in rest
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|t| !t.is_empty())
     {
-        match t.strip_prefix("expires=") {
-            Some(date) if parse_day(date).is_none_or(|d| d < today) => return false,
-            Some(_) => {}
-            None => ids.push(t),
+        match (t.strip_prefix("expires="), rule_id(t)) {
+            (Some(date), _) if parse_day(date).is_none_or(|d| d < today) => return false,
+            (Some(_), _) => {}
+            (None, Some(known)) if listing => ids.push(known),
+            (None, _) => listing = false,
         }
     }
-    ids.is_empty() || ids.contains(&id) || !ids[0].contains('-')
+    ids.is_empty() || ids.iter().any(|known| known.eq_ignore_ascii_case(id))
+}
+
+/// `token` if it has the shape of a rule ID (`FAMILY-NNN` in any case), without the punctuation
+/// prose puts after it (`inj-005.`). Judged by shape, not by the rule list: a mistyped or retired
+/// ID must silence nothing, while `well-known` and `-->` stay free text.
+fn rule_id(token: &str) -> Option<&str> {
+    let token = token.trim_end_matches(['.', ':', ';']);
+    let (family, number) = token.split_once('-')?;
+    let all = |s: &str, ok: fn(&u8) -> bool| !s.is_empty() && s.bytes().all(|b| ok(&b));
+    (all(family, u8::is_ascii_alphabetic) && all(number, u8::is_ascii_digit)).then_some(token)
 }
 
 #[cfg(test)]
@@ -118,6 +131,51 @@ mod tests {
         assert!(s("x  # dewtrap:ignore SEC-001, INJ-005", "INJ-005"));
         assert!(!s("eval(x)  # dewtrap:ignore SEC-001", "INJ-005"));
         assert!(!s("eval(x)", "INJ-005"));
+    }
+
+    #[test]
+    fn free_text_that_only_looks_like_an_id_is_a_reason() {
+        // A hyphenated first word is free text, not an ID list that names no rule.
+        assert!(s("eval(x)  # dewtrap:ignore well-known reason", "INJ-005"));
+        assert!(s("<!-- dewtrap:ignore -->", "INJ-005"));
+        assert!(s("/* dewtrap:ignore INJ-005 */", "INJ-005"));
+        // IDs match in any case and with the punctuation a sentence puts after them.
+        assert!(s("eval(x)  # dewtrap:ignore inj-005", "INJ-005"));
+        assert!(s("eval(x)  # dewtrap:ignore INJ-005.", "INJ-005"));
+        assert!(s("eval(x)  # dewtrap:ignore INJ-005: trusted", "INJ-005"));
+        assert!(s(
+            "eval(x)  # dewtrap:ignore sec-001, Inj-005; fine",
+            "INJ-005"
+        ));
+        // Still closed: another rule's ID, in any spelling, silences only that rule.
+        assert!(!s("eval(x)  # dewtrap:ignore sec-001.", "INJ-005"));
+        assert!(!s("eval(x)  # dewtrap:ignore INJ-0055", "INJ-005"));
+        assert!(!s("eval(x)  # dewtrap:ignore XINJ-005", "INJ-005"));
+        // An ID inside the free text after the IDs is prose, not part of the list.
+        assert!(!s("x  # dewtrap:ignore SEC-001 same as INJ-005", "INJ-005"));
+    }
+
+    #[test]
+    fn every_rule_id_is_read_as_an_id() {
+        for r in crate::rules::RULES {
+            assert_eq!(rule_id(r.id), Some(r.id), "{}", r.id);
+            let prose = format!("{}.", r.id.to_lowercase());
+            assert!(rule_id(&prose).is_some_and(|t| t.eq_ignore_ascii_case(r.id)));
+        }
+        for text in [
+            "well-known",
+            "one-off",
+            "-->",
+            "INJ-",
+            "-005",
+            "A-1-2",
+            "*/",
+        ] {
+            assert_eq!(rule_id(text), None, "{text}");
+        }
+        // Shaped like an ID, so it names (no) rule and silences nothing: a typo fails closed.
+        assert!(!s("eval(x)  # dewtrap:ignore INJ-999 typo", "INJ-005"));
+        assert!(!s("eval(x)  # dewtrap:ignore UTF-8 test data", "INJ-005"));
     }
 
     #[test]
