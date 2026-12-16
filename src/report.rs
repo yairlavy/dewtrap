@@ -111,7 +111,7 @@ pub fn text(findings: &[Finding], color: bool) -> String {
 
 /// Scanned text goes to a terminal: escape control, bidi and line-separator characters so a file
 /// cannot clear the screen, hide lines or reorder what the user reads.
-pub(crate) fn printable(s: &str) -> String {
+pub fn printable(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\t' => c.to_string(),

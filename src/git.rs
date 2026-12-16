@@ -145,11 +145,48 @@ fn checked_ref(base: &str) -> Result<&str> {
 ///
 /// `base` looks like an option, or git cannot find a merge base with it.
 pub fn file_at_fork(root: &Path, base: &str, path: &str) -> Result<Option<Vec<u8>>> {
+    Ok(file_at(root, &fork(root, base)?, path))
+}
+
+/// The commit where HEAD forked from `base`.
+///
+/// # Errors
+///
+/// `base` looks like an option, or git cannot find a merge base with it.
+pub fn fork(root: &Path, base: &str) -> Result<String> {
     let fork = git(root, &["merge-base", checked_ref(base)?, "HEAD"])
         .with_context(|| format!("cannot find where HEAD forked from {base}"))?;
-    let spec = format!("{}:{path}", String::from_utf8_lossy(&fork).trim());
-    // merge-base succeeded, so the only way cat-file fails is that the file is not in that tree.
-    Ok(git(root, &["cat-file", "blob", &spec]).ok())
+    Ok(String::from_utf8_lossy(&fork).trim().to_string())
+}
+
+/// `path` as committed in `commit` (a SHA from [`fork`]), or `None` if it is not in that tree.
+pub fn file_at(root: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
+    // The commit exists, so the only way cat-file fails is that the file is not in its tree.
+    git(root, &["cat-file", "blob", &format!("{commit}:{path}")]).ok()
+}
+
+/// Every path in `commit`'s tree whose file name is `name`, from one `git ls-tree`: asking for
+/// each directory's file with its own `git cat-file` added two seconds to a diff of 500 files.
+///
+/// # Errors
+///
+/// git cannot list the tree.
+pub fn files_named(
+    root: &Path,
+    commit: &str,
+    name: &str,
+) -> Result<std::collections::HashSet<String>> {
+    let mut found = std::collections::HashSet::new();
+    let args = ["ls-tree", "-r", "--name-only", commit];
+    lines(root, &args, MAX_HEADER_LINE, |line| {
+        let line = String::from_utf8_lossy(line);
+        if let Some(path) = unquote(line.trim_end_matches('\n'))
+            && path.rsplit('/').next() == Some(name)
+        {
+            found.insert(path);
+        }
+    })?;
+    Ok(found)
 }
 
 /// The top directory of the repository holding the working directory.

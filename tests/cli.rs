@@ -425,6 +425,73 @@ fn diff_mode_uses_the_config_from_the_base() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
 }
 
+/// A `.dewtrapignore` in a sub-directory counts in every mode, as it does in a directory scan:
+/// the git modes read only the root's, so the same content was clean in one mode and not in
+/// another. With a base, the nested file comes from the base like the root's.
+#[test]
+fn nested_ignore_files_count_in_git_modes() {
+    let dir = repo("ignore-nested");
+    std::fs::create_dir_all(dir.join("pkg/gen/keep")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg/sub")).unwrap();
+    std::fs::write(dir.join("pkg/.dewtrapignore"), "gen/\n*.tmp.py\n").unwrap();
+    std::fs::write(dir.join("pkg/gen/keep/.dewtrapignore"), "!kept.py\n").unwrap();
+    std::fs::write(dir.join("pkg/sub/.dewtrapignore"), "!ok.tmp.py\n").unwrap();
+    std::fs::write(dir.join("app.py"), "x = 1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    for name in [
+        "pkg/gen/out.py",
+        "pkg/gen/keep/kept.py",
+        "pkg/src.py",
+        "pkg/sub/ok.tmp.py",
+        "pkg/sub/no.tmp.py",
+        "gen/top.py",
+    ] {
+        std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(name), "eval(x)\n").unwrap();
+    }
+    // The change also tries to ignore its own file from a nested ignore file.
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("lib/.dewtrapignore"), "evil.py\n").unwrap();
+    std::fs::write(dir.join("lib/evil.py"), "eval(x)\n").unwrap();
+    git(&dir, &["add", "."]);
+    let files = |args: &[&str]| {
+        let out = dewtrap(&dir, &[&["scan", "--format", "json"], args].concat());
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect(&stderr);
+        let mut files: Vec<String> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap().to_string())
+            .collect();
+        files.sort();
+        (files, stderr)
+    };
+    // gen/ is ignored only below pkg/, and nothing under an ignored directory comes back
+    // (kept.py); a deeper file does re-include a parent's file pattern (ok.tmp.py).
+    let own = ["gen/top.py", "pkg/src.py", "pkg/sub/ok.tmp.py"];
+    assert_eq!(files(&[]).0, own);
+    assert_eq!(files(&["--staged"]).0, own);
+
+    git(&dir, &["commit", "-qm", "pr"]);
+    let reviewed = [
+        "gen/top.py",
+        "lib/evil.py",
+        "pkg/src.py",
+        "pkg/sub/ok.tmp.py",
+    ];
+    for mode in [&["--diff", "base"][..], &["--history=base..HEAD"]] {
+        let (found, stderr) = files(mode);
+        assert_eq!(found, reviewed, "{mode:?}");
+        assert!(
+            stderr.contains("lib/.dewtrapignore differs from the base"),
+            "{mode:?}: {stderr}"
+        );
+    }
+}
+
 /// The ignore file is read from the base too: a change under review cannot list its own files
 /// in `.dewtrapignore` to keep them out of the scan that reviews it.
 #[test]
