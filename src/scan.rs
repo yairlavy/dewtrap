@@ -132,7 +132,7 @@ impl Engine {
 
     /// Scans one file, in line order.
     pub fn scan(&self, src: &Source) -> Vec<Finding> {
-        let ids = applicable(&src.path);
+        let ids = applicable(&scope_path(&src.path, &src.text));
         let candidates: Vec<usize> = match self.groups.iter().find(|(g, _)| *g == ids) {
             Some((g, sets)) => matching(sets.get_or_init(|| build_sets(g)), &src.text),
             None => matching(
@@ -292,6 +292,36 @@ fn applicable(path: &str) -> Vec<usize> {
     (0..RULES.len())
         .filter(|&i| RULES[i].scope.applies(path))
         .collect()
+}
+
+/// The path whose name picks the rules: the file's own, or, for a script whose name has no
+/// extension (`bin/deploy`, `.husky/pre-commit`), the name plus the extension its `#!` line
+/// stands for. Without it such a script got only the rules for every file. An extension is only
+/// ever added, so a `#!` line cannot take rules away.
+fn scope_path<'a>(path: &'a str, text: &str) -> std::borrow::Cow<'a, str> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let shebang = text.lines().next().and_then(|l| l.strip_prefix("#!"));
+    let Some(shebang) = shebang.filter(|_| !name.contains('.')) else {
+        return path.into();
+    };
+    // `#!/usr/bin/env -S python3 -u`, `#!/bin/bash -e`, `#! /usr/bin/python3.12`
+    let mut words = shebang
+        .split_whitespace()
+        .map(|w| w.rsplit('/').next().unwrap_or(w));
+    let interpreter = match words.next() {
+        Some("env") => words.find(|w| !w.starts_with('-') && !w.contains('=')),
+        other => other,
+    };
+    let interpreter = interpreter
+        .unwrap_or_default()
+        .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let ext = match interpreter {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash" => "sh",
+        "python" | "pypy" => "py",
+        "node" | "nodejs" | "deno" | "bun" | "ts-node" | "tsx" => "js",
+        _ => return path.into(),
+    };
+    format!("{path}.{ext}").into()
 }
 
 fn multiline(pattern: &str) -> String {
@@ -513,6 +543,57 @@ mod tests {
         let f = Engine::new().scan(&src("app.py", "x = 1\n  cur.execute(f\"SELECT {a}\")\n"));
         assert_eq!(f.len(), 1);
         assert_eq!((f[0].rule_id, f[0].line, f[0].column), ("INJ-001", 2, 6));
+    }
+
+    #[test]
+    fn a_script_without_an_extension_gets_the_rules_of_its_shebang() {
+        let e = Engine::new();
+        let ids = |path: &str, text: &str| {
+            let found = e.scan(&src(path, text));
+            found
+                .iter()
+                .map(|f| (f.line, f.rule_id))
+                .collect::<Vec<_>>()
+        };
+        for shebang in [
+            "#!/bin/sh",
+            "#!/bin/bash -e",
+            "#! /usr/bin/env bash",
+            "#!/usr/bin/env -S bash -eu",
+        ] {
+            let text = format!("{shebang}\neval \"$cmd\"\n");
+            assert_eq!(ids("bin/deploy", &text), [(2, "INJ-020")], "{shebang}");
+            assert_eq!(
+                ids(".husky/pre-commit", &text),
+                [(2, "INJ-020")],
+                "{shebang}"
+            );
+        }
+        for shebang in [
+            "#!/usr/bin/python3",
+            "#!/usr/bin/env python3.12",
+            "#!/usr/bin/env -S PYTHONPATH=. python -u",
+        ] {
+            let text = format!("{shebang}\nresult = eval(data)\n");
+            assert_eq!(ids("tools/migrate", &text), [(2, "INJ-005")], "{shebang}");
+        }
+        let node = "#!/usr/bin/env node\nel.innerHTML = userInput;\n";
+        assert_eq!(ids("cli", node), [(2, "INJ-009")]);
+        // An extension, an unknown interpreter or a `#!` below the first line changes nothing.
+        let py = "#!/usr/bin/python3\nresult = eval(data)\n";
+        assert_eq!(ids("notes.txt", py), []);
+        assert_eq!(ids("tool", &py.replace("python3", "perl")), []);
+        assert_eq!(ids("tool", &format!("\n{py}")), []);
+        // A shebang only adds rules: a Dockerfile that claims to be Python keeps its own.
+        let docker = "#!/usr/bin/python3\nFROM node:latest\n";
+        assert_eq!(
+            ids("Dockerfile", docker),
+            ids("Dockerfile", &docker[19..])
+                .iter()
+                .map(|&(l, id)| (l + 1, id))
+                .collect::<Vec<_>>()
+        );
+        assert!(!ids("Dockerfile", docker).is_empty());
     }
 
     #[test]
