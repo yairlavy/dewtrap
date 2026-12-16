@@ -8,7 +8,7 @@ dewtrap: 5 findings (P0 1, P1 1, P2 1, P3 2)
 
 - [ ] **SEC-001** `app/views.py:2` AWS access key ID in source
   ```
-  aws_key = "A… (redacted)
+  aws_key = "… (redacted)
   ```
   Fix: Revoke the key, move it to a secret store or environment variable, and purge it from history.
   Verify: `dewtrap scan app/views.py`
