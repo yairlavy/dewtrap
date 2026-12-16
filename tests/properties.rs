@@ -191,6 +191,106 @@ proptest! {
     }
 }
 
+/// No control or bidi character (tab and, where `newline`, line break aside): what must hold for
+/// anything built from a scanned repo's text before it is printed.
+fn clean(s: &str, newline: bool) -> bool {
+    !s.chars().any(|c| {
+        (c.is_control() && c != '\t' && !(newline && c == '\n'))
+            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}')
+    })
+}
+
+/// A comment made of the words a suppression is built from, and noise.
+fn suppression_soup() -> impl Strategy<Value = String> {
+    let word = prop_oneof![
+        prop::sample::select(vec![
+            "dewtrap:ignore",
+            "INJ-005",
+            "inj-005.",
+            "SEC-001,",
+            "reason=\"",
+            "\"",
+            "reason=\"x\"",
+            "expires=2999-01-01",
+            "expires=1999-01-01",
+            "expires=",
+            "well-known",
+            "-->",
+            "#",
+            ",",
+        ])
+        .prop_map(String::from),
+        "[^\n]{0,12}",
+    ];
+    prop::collection::vec(word, 0..10).prop_map(|w| w.join(" "))
+}
+
+// The same invariants as the fuzz targets `suppress`, `config` and `report` (fuzz/), on fewer
+// inputs but on every pull request and on stable.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn suppression_needs_the_marker_and_a_reason_only_narrows_it(
+        comment in suppression_soup(),
+        today in 19_900_101u32..21_000_101,
+    ) {
+        use dewtrap::suppress::suppressed;
+        let lax = suppressed(&comment, "INJ-005", today, false);
+        let strict = suppressed(&comment, "INJ-005", today, true);
+        prop_assert!(lax || !strict);
+        prop_assert!(comment.contains("dewtrap:ignore") || !lax);
+        // A date in the past ends it, whatever comes before; inside a closed reason it is text.
+        let closed = comment.replace('"', "");
+        let expired = format!("x # dewtrap:ignore {closed} expires=1999-01-01");
+        prop_assert!(!suppressed(&expired, "INJ-005", today.max(19_990_102), false));
+        let unclosed = format!("x # dewtrap:ignore {closed} reason=\"{closed} expires=1999-01-01");
+        prop_assert!(!suppressed(&unclosed, "INJ-005", today.max(19_990_102), false));
+    }
+
+    #[test]
+    fn config_parsing_never_panics_or_prints_raw_control_characters(
+        text in prop_oneof![
+            any::<String>(),
+            prop::collection::vec(prop_oneof![
+                Just("[rules]".to_string()), Just("[scan]".to_string()), Just("[severity]".to_string()),
+                Just("disable = [\"SEC\"]".to_string()), Just("exclude = [\"**/x\"]".to_string()),
+                "[a-z_]{1,10} = \"[^\"\n]{0,10}\"", "[^\n]{0,20}",
+            ], 0..8).prop_map(|l| l.join("\n")),
+        ],
+    ) {
+        match dewtrap::config::Config::from_bytes(text.as_bytes(), &std::env::temp_dir(), "x\u{1b}.toml") {
+            Ok(config) => {
+                for w in config.warnings() {
+                    prop_assert!(clean(&w, false), "{w:?}");
+                }
+                config.apply(&mut Vec::new());
+            }
+            Err(e) => prop_assert!(clean(&e.to_string(), false), "{e}"),
+        }
+    }
+
+    #[test]
+    fn reports_never_carry_raw_control_characters(name in any::<String>(), comment in "[^\n\r]*") {
+        use dewtrap::report;
+        let found = scan(&format!("{name}.py"), &format!("result = eval(data) # {comment}\n"));
+        prop_assume!(!found.is_empty());
+        prop_assert!(clean(&report::printable(&name), false));
+        for out in [
+            report::text(&found, false),
+            report::markdown(&found),
+            report::json(&found, &[]),
+            report::sarif(&found),
+        ] {
+            prop_assert!(clean(&out, true), "{out:?}");
+        }
+        let github = report::github(&found);
+        prop_assert!(clean(&github, true), "{github:?}");
+        prop_assert_eq!(github.lines().count(), found.len());
+        prop_assert!(github.lines().all(|l| l.starts_with("::")));
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
