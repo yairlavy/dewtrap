@@ -484,7 +484,10 @@ fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
         hooks.push((
             "pre-push",
             "#!/bin/sh\n# installed by dewtrap\n\
-             base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/HEAD) || exit 0\n\
+             base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/HEAD) || {\n\
+             \x20 echo 'dewtrap: warning: pre-push: nothing scanned: no upstream branch and no origin/HEAD to compare with (git push -u sets one)' >&2\n\
+             \x20 exit 0\n\
+             }\n\
              exec dewtrap scan --diff \"$base\"\n",
         ));
     }
