@@ -40,7 +40,8 @@ pub enum Scope {
     Any,
     /// Python sources and stubs.
     Py,
-    /// JavaScript and TypeScript, including JSX and ES/CommonJS modules.
+    /// JavaScript and TypeScript, including JSX, ES/CommonJS modules and the single-file
+    /// components that hold them (`.vue`, `.svelte`).
     Js,
     /// Python or JavaScript/TypeScript.
     PyJs,
@@ -65,7 +66,7 @@ impl Scope {
         let py = matches!(ext, "py" | "pyi" | "pyw");
         let js = matches!(
             ext,
-            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "vue" | "svelte"
         );
         match self {
             Scope::Any => true,
@@ -2657,7 +2658,14 @@ mod tests {
         assert!(Scope::Script.applies("install.sh") && !Scope::Script.applies("README.md"));
         assert!(Scope::Script.applies("Containerfile") && Scope::Script.applies("dockerfile"));
         // TypeScript module files, and extensions in any case.
-        for path in ["src/a.mts", "src/a.cts", "A.TS", "legacy/App.JS"] {
+        for path in [
+            "src/a.mts",
+            "src/a.cts",
+            "A.TS",
+            "legacy/App.JS",
+            "src/App.vue",
+            "Nav.svelte",
+        ] {
             assert!(Scope::Js.applies(path), "{path}");
         }
         assert!(Scope::Py.applies("Tool.PY") && Scope::Py.applies("gui.pyw"));
