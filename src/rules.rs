@@ -892,8 +892,14 @@ pub static RULES: &[Rule] = &[
         id: "CICD-004",
         severity: Severity::P1,
         scope: Scope::Workflow,
-        pattern: r"\$\{\{\s*github\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|discussion\.(title|body)|pages\.\*\.page_name|commits\.\*\.(message|author\.(email|name))|head_commit\.message|head_commit\.author\.(email|name)|pull_request\.head\.(ref|label)|workflow_run\.head_branch)",
+        pattern: r"\$\{\{\s*github\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|discussion\.(title|body)|pages\.\*\.page_name|commits\.\*\.(message|author\.(email|name))|head_commit\.message|head_commit\.author\.(email|name)|pull_request\.head\.(ref|label)|workflow_run\.head_branch)|(?P<pre>^\s*(-\s+)?(run|script)\s*:[^\n]*|^\s*([a-z./\x22'_][^\s:},]*|[A-Z_][A-Z0-9_]*=[^\s}]*)(\s[^\n}]*)?)\$\{\{\s*github\.head_ref\b",
         // Only UPPER_CASE env vars and concurrency groups are safe; run:/prompt: must still match.
+        // `github.head_ref` (the branch name, attacker-chosen in a pull request) is everywhere in
+        // `with:` inputs and concurrency groups, so it is matched only where the line itself
+        // shows shell or script: a `run:`/`script:` one-liner, or a line inside a block that
+        // starts like a command (lower-case word or `VAR=`) with no `key:` first and no `}}`
+        // of an earlier expression before it. Still missed: block lines that start with an
+        // upper-case word, `-`, `$`, `(` or `[`, and lines with another expression first.
         unless: Some(r#"^\s*([A-Z_][A-Z0-9_]*|group)\s*:\s*["']?\$\{\{"#),
         validate: None,
         message: "Untrusted event text expanded in the workflow",
@@ -905,10 +911,23 @@ pub static RULES: &[Rule] = &[
             "          prompt: ${{ github.event.issue.body }}",
             "        run: echo \"${{ github.event.discussion.title }}\"",
             "          echo \"${{ github.event.commits.*.message }}\"",
+            "        run: git checkout ${{ github.head_ref }}",
+            "          git push origin HEAD:${{ github.head_ref }}",
+            "          BRANCH=${{ github.head_ref }}",
+            "          echo \"Branch: ${{ github.head_ref }}\"",
+            "          script: const branch = '${{ github.head_ref }}'",
         ],
         good: &[
             "          PR_TITLE: ${{ github.event.pull_request.title }}",
             "  group: \"${{ github.workflow }}-${{ github.event.pull_request.head.ref }}\"",
+            "  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}",
+            "          ref: ${{ github.head_ref }}",
+            "      curr_branch: ${{ github.head_ref || github.ref_name }}",
+            "          HEAD_REF: ${{ github.head_ref }}",
+            "        if: ${{ startsWith(github.head_ref, 'release/') }}",
+            "            steps.py.outputs.version }}-${{ github.head_ref }}",
+            "            type=raw,value=${{ github.head_ref }}",
+            "            Preview for ${{ github.head_ref }} is ready",
         ],
     },
     Rule {
