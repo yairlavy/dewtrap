@@ -361,8 +361,8 @@ pub fn warn_not_scanned(path: &str, why: &str) {
     );
 }
 
-/// Decodes file bytes for scanning (UTF-8, UTF-8 with BOM, or UTF-16 with BOM, lossily); `None`
-/// for oversized or binary content.
+/// Decodes file bytes for scanning (UTF-8, UTF-8 with BOM, or UTF-16 with or without BOM,
+/// lossily); `None` for oversized or binary content.
 pub fn from_bytes(
     path: String,
     bytes: &[u8],
@@ -374,9 +374,14 @@ pub fn from_bytes(
     let text = match bytes {
         [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes)?,
         [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes)?,
-        _ if is_binary(bytes) => return None,
-        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-            .into_owned(),
+        // UTF-16 without a BOM is half NULs: decode it. A long file looked binary and was skipped,
+        // a short one was read as UTF-8 with a NUL between any two letters, where no rule matches.
+        _ => match utf16_without_bom(bytes) {
+            Some(unit) => utf16(bytes, unit)?,
+            None if is_binary(bytes) => return None,
+            None => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+                .into_owned(),
+        },
     };
     Some(Source { path, text, added })
 }
@@ -387,6 +392,25 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
     (!is_binary(text.as_bytes())).then_some(text)
+}
+
+/// The byte order of UTF-16 text that has no BOM (what PowerShell 5's `>` and some Windows tools
+/// write): in the first 8 KiB more than half of the code units have a NUL in one byte, and
+/// almost none in the other. UTF-32 and NUL padding have NULs on both sides and stay binary.
+/// shortcut: only text that is mostly Latin-1 is recognized; other scripts in BOM-less UTF-16
+/// are still skipped as binary.
+pub(crate) fn utf16_without_bom(bytes: &[u8]) -> Option<fn([u8; 2]) -> u16> {
+    let sample = &bytes[..bytes.len().min(8192)];
+    let units = sample.len() / 2;
+    let nuls = |at: usize| sample.chunks_exact(2).filter(|p| p[at] == 0).count();
+    let (first, second) = (nuls(0), nuls(1));
+    if second * 2 > units && first * 16 <= units {
+        Some(u16::from_le_bytes)
+    } else if first * 2 > units && second * 16 <= units {
+        Some(u16::from_be_bytes)
+    } else {
+        None
+    }
 }
 
 /// Magic numbers that no source file can start with (each holds a control or non-UTF-8 byte), so
@@ -642,7 +666,10 @@ mod tests {
             })
             .collect();
         assert!(skipped(&noise));
-        assert!(skipped(&b"a\0".repeat(100)));
+        assert!(skipped(&b"a\0\0".repeat(100)));
+        // UTF-32 without a BOM is not UTF-16: NULs on both sides of every unit.
+        assert!(skipped(&b"a\0\0\0".repeat(100)));
+        assert!(skipped(&b"\0\0\0a".repeat(100)));
         assert!(!skipped(b"// \0\neval(x)\n"));
         // UTF-32 LE: its BOM starts like UTF-16 LE, but the decoded text is half NULs.
         assert!(skipped(
@@ -675,6 +702,8 @@ mod tests {
                 b.extend(if be { u.to_be_bytes() } else { u.to_le_bytes() });
             }
             assert_eq!(found("a.py", &b), [(1, 8), (2, 1)], "be={be}");
+            // Without the BOM the file is half NULs; it was skipped as binary, secret and all.
+            assert_eq!(found("a.py", &b[2..]), [(1, 8), (2, 1)], "no BOM, be={be}");
         }
     }
 }
