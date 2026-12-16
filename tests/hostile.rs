@@ -1142,7 +1142,13 @@ fn fix_skips_utf16_invalid_utf8_and_oversized_files() {
     let latin1 = b"# caf\xe9\ncfg = yaml.load(f)\n".to_vec();
     let mut big = FIXABLE.as_bytes().to_vec();
     big.resize(dewtrap::scan::MAX_FILE_BYTES + 1, b'#');
-    for (name, bytes) in [("u16.py", &utf16), ("latin1.py", &latin1), ("big.py", &big)] {
+    let no_bom = utf16[2..].to_vec();
+    for (name, bytes) in [
+        ("u16.py", &utf16),
+        ("u16-no-bom.py", &no_bom),
+        ("latin1.py", &latin1),
+        ("big.py", &big),
+    ] {
         std::fs::write(dir.join(name), bytes).unwrap();
     }
     let out = dewtrap(&dir, &["scan", "--fix=apply"]);
@@ -1150,6 +1156,8 @@ fn fix_skips_utf16_invalid_utf8_and_oversized_files() {
     assert!(stderr.contains("UTF-16"), "{stderr}");
     assert!(stderr.contains("not valid UTF-8"), "{stderr}");
     assert_eq!(std::fs::read(dir.join("u16.py")).unwrap(), utf16);
+    assert!(stderr.contains("u16-no-bom.py"), "{stderr}");
+    assert_eq!(std::fs::read(dir.join("u16-no-bom.py")).unwrap(), no_bom);
     assert_eq!(std::fs::read(dir.join("latin1.py")).unwrap(), latin1);
     assert_eq!(std::fs::read(dir.join("big.py")).unwrap(), big);
 }
