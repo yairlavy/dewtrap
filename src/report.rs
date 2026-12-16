@@ -234,6 +234,9 @@ pub fn sarif(findings: &[Finding]) -> String {
                 "informationUri": "https://github.com/yairlavy/dewtrap",
                 "rules": rules
             }},
+            // `Finding::column` counts chars; say so, or a consumer may assume UTF-16 code units
+            // and land past the match on a line with an emoji or other astral character before it.
+            "columnKind": "unicodeCodePoints",
             "results": results
         }]
     });
@@ -388,6 +391,21 @@ mod tests {
             1
         );
         assert!(r["partialFingerprints"]["dewtrap/v1"].is_string());
+    }
+
+    #[test]
+    fn sarif_declares_the_unit_its_columns_are_in() {
+        // One astral character before the match: 1 code point, 2 UTF-16 code units.
+        let found = Engine::new().scan(&Source {
+            path: "a.py".into(),
+            text: "s = '\u{1f600}'; eval(x)\n".into(),
+            added: None,
+        });
+        let v: serde_json::Value = serde_json::from_str(&sarif(&found)).unwrap();
+        let run = &v["runs"][0];
+        let region = &run["results"][0]["locations"][0]["physicalLocation"]["region"];
+        assert_eq!(region["startColumn"], 10);
+        assert_eq!(run["columnKind"], "unicodeCodePoints");
     }
 
     #[test]
