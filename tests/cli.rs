@@ -531,6 +531,117 @@ fn nested_ignore_files_count_in_git_modes() {
     }
 }
 
+/// Metamorphic: files that are entirely new are the same content in every mode, so a directory
+/// scan, `--staged`, `--diff` and `--history` must report the same findings on them. Each mode
+/// gets the content another way (disk, the index, a blob, rebuilt from a patch), and every bug
+/// that made one of them skip a file (renames, stage names, nested ignore files, UTF-16) broke
+/// this equality. The corpus is every rule's own `bad` examples plus the odd files.
+#[test]
+fn every_mode_reports_the_same_findings_for_new_files() {
+    use dewtrap::rules::{RULES, Scope};
+    let dir = repo("modes-agree");
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    std::fs::write(dir.join("pkg/.dewtrapignore"), "gen/\n").unwrap();
+    std::fs::write(dir.join("README.md"), "base\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (scope, path) in [
+        (Scope::Any, "all/notes.txt"),
+        (Scope::Py, "all/app.py"),
+        (Scope::Js, "all/app.ts"),
+        (Scope::PyJs, "all/both.py"),
+        (Scope::Workflow, ".github/workflows/ci.yml"),
+        (Scope::C, "all/main.c"),
+        (Scope::Script, "all/run.sh"),
+        (Scope::Config, "all/k8s.yaml"),
+    ] {
+        let rules = RULES.iter().filter(|r| r.scope == scope);
+        let text: String = rules
+            .flat_map(|r| r.bad.iter())
+            .map(|b| format!("{b}\n"))
+            .collect();
+        files.push((path.into(), text.into_bytes()));
+    }
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let line = "result = eval(data)\n";
+    files.extend([
+        ("with space/a b.py".to_string(), line.as_bytes().to_vec()),
+        (
+            "crlf.py".into(),
+            line.replace('\n', "\r\n").repeat(3).into_bytes(),
+        ),
+        ("bom.py".into(), format!("\u{feff}{line}").into_bytes()),
+        ("u16.py".into(), [&[0xff, 0xfe][..], &utf16(line)].concat()),
+        ("u16-no-bom.py".into(), utf16(&line.repeat(40))),
+        (
+            "bin/tool".into(),
+            format!("#!/usr/bin/env python3\n{line}").into_bytes(),
+        ),
+        ("pkg/src.py".into(), line.as_bytes().to_vec()),
+        ("pkg/gen/out.py".into(), line.as_bytes().to_vec()), // ignored by pkg/.dewtrapignore
+        ("no-newline.py".into(), line.trim_end().as_bytes().to_vec()),
+    ]);
+    for (path, bytes) in &files {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), bytes).unwrap();
+    }
+
+    let scan = |args: &[&str]| {
+        let out = dewtrap(&dir, &[&["scan", "--format", "json"], args].concat());
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect(&stderr);
+        let mut found: Vec<String> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                let mut f = f.clone();
+                f.as_object_mut().unwrap().remove("commit"); // only --history has it
+                f.to_string()
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let directory = scan(&[]);
+    // Every rule is in the corpus, and the ignored file is not.
+    for r in RULES {
+        let id = format!("\"rule_id\":\"{}\"", r.id);
+        assert!(
+            directory.iter().any(|f| f.contains(&id)),
+            "{} not found",
+            r.id
+        );
+    }
+    assert!(!directory.iter().any(|f| f.contains("pkg/gen/")));
+    for odd in [
+        "with space/a b.py",
+        "crlf.py",
+        "bom.py",
+        "u16.py",
+        "u16-no-bom.py",
+        "pkg/src.py",
+        "no-newline.py",
+    ] {
+        let file = format!("\"file\":\"{odd}\"");
+        assert!(
+            directory.iter().any(|f| f.contains(&file)),
+            "{odd} not found"
+        );
+    }
+
+    git(&dir, &["add", "-A"]);
+    assert_eq!(scan(&["--staged"]), directory, "--staged");
+    git(&dir, &["commit", "-qm", "change"]);
+    assert_eq!(scan(&["--diff", "base"]), directory, "--diff");
+    assert_eq!(scan(&["--history=base..HEAD"]), directory, "--history");
+}
+
 /// The ignore file is read from the base too: a change under review cannot list its own files
 /// in `.dewtrapignore` to keep them out of the scan that reviews it.
 #[test]

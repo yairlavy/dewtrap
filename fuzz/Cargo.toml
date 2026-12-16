@@ -1,5 +1,5 @@
 # Fuzz targets for cargo-fuzz (nightly). A separate workspace, so the main crate builds on stable.
-# Run: cargo +nightly fuzz run parse_diff   (or scan)
+# Run: cargo +nightly fuzz run parse_diff   (or scan, config, suppress, report)
 [package]
 name = "dewtrap-fuzz"
 version = "0.0.0"
@@ -27,6 +27,27 @@ bench = false
 [[bin]]
 name = "scan"
 path = "fuzz_targets/scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "suppress"
+path = "fuzz_targets/suppress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "report"
+path = "fuzz_targets/report.rs"
 test = false
 doc = false
 bench = false
