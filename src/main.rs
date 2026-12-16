@@ -67,6 +67,11 @@ struct ScanArgs {
     /// Write the report here instead of stdout.
     #[arg(long, short)]
     output: Option<PathBuf>,
+    /// Also write the report in FORMAT to PATH, from the same scan (repeatable):
+    /// --report md=plan.md --report sarif=out.sarif. The main report still goes to stdout or -o.
+    #[arg(long, value_name = "FORMAT=PATH", value_parser = parse_report,
+          conflicts_with = "write_baseline")]
+    report: Vec<(Format, PathBuf)>,
     /// Color the text report. auto: only on a terminal, and not when NO_COLOR is set
     /// (CLICOLOR_FORCE forces it). A file written with -o is never colored.
     #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
@@ -111,6 +116,15 @@ enum Format {
     Md,
     /// GitHub Actions workflow commands: annotations on the pull request.
     Github,
+}
+
+/// `FORMAT=PATH` for `--report`.
+fn parse_report(s: &str) -> Result<(Format, PathBuf), String> {
+    let (format, path) = s
+        .split_once('=')
+        .filter(|(_, path)| !path.is_empty())
+        .ok_or("expected FORMAT=PATH, for example sarif=out.sarif")?;
+    Ok((Format::from_str(format, true)?, PathBuf::from(path)))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -301,13 +315,19 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         }
     }
 
-    let out = diff.unwrap_or_else(|| match args.format {
-        Format::Text => report::text(&findings, use_color(args.color, args.output.is_some())),
+    let render = |format, color| match format {
+        Format::Text => report::text(&findings, color),
         Format::Json => report::json(&findings, &warnings),
         Format::Sarif => report::sarif(&findings),
         Format::Md => report::markdown(&findings),
         Format::Github => report::github(&findings),
-    });
+    };
+    for (format, path) in &args.report {
+        std::fs::write(path, render(*format, false))
+            .with_context(|| format!("cannot write report {}", path.display()))?;
+    }
+    let out =
+        diff.unwrap_or_else(|| render(args.format, use_color(args.color, args.output.is_some())));
     match &args.output {
         Some(path) => {
             std::fs::write(path, out)

@@ -185,6 +185,45 @@ fn pre_push_hook_says_when_it_has_nothing_to_compare_with() {
     );
 }
 
+/// One scan can write several reports: CI wants the log, a Markdown summary and SARIF, and ran
+/// the whole scan once per format.
+#[test]
+fn extra_reports_come_from_the_same_scan() {
+    let dir = repo("reports");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    let out = dewtrap(
+        &dir,
+        &[
+            "scan",
+            "--report",
+            "md=plan.md",
+            "--report",
+            "SARIF=out.sarif",
+            "--report",
+            "json=f.json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    // The main report is unchanged: text on stdout.
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--> a.py:1:1"));
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    assert!(read("plan.md").starts_with("# dewtrap fix plan"));
+    let sarif: serde_json::Value = serde_json::from_str(&read("out.sarif")).unwrap();
+    assert_eq!(sarif["runs"][0]["results"][0]["ruleId"], "INJ-005");
+    let json: serde_json::Value = serde_json::from_str(&read("f.json")).unwrap();
+    // The report files are not themselves findings of the scan that wrote them.
+    assert_eq!(json["findings"].as_array().unwrap().len(), 1);
+
+    for bad in ["md", "md=", "nope=x.txt"] {
+        let out = dewtrap(&dir, &["scan", "--report", bad]);
+        assert_eq!(out.status.code(), Some(2), "{bad}");
+    }
+    // A report that cannot be written is an error, not a scan that looks finished.
+    let out = dewtrap(&dir, &["scan", "--report", "md=no-such-dir/plan.md"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot write report"));
+}
+
 #[test]
 fn errors_exit_with_2() {
     let dir = repo("err");
