@@ -61,6 +61,9 @@ pub struct Engine {
     groups: Vec<(Vec<usize>, OnceLock<Sets>)>,
     patterns: Vec<Regex>,
     unless: Vec<Option<Regex>>,
+    /// Per rule, the capture group named `pre`: a character the pattern needs before the code
+    /// it reports (`(?P<pre>^|[^.\w])eval`), which is not part of the finding's position.
+    pre: Vec<Option<usize>>,
     today: Day,
     require_reason: bool,
 }
@@ -86,13 +89,18 @@ impl Engine {
         .collect();
         #[allow(clippy::expect_used, reason = "cannot fail: built-in patterns, tested")]
         let compile = |p: &str| Regex::new(&ascii_boundaries(p)).expect("built-in rules compile");
-        let patterns = RULES.iter().map(|r| compile(r.pattern)).collect();
+        let patterns: Vec<Regex> = RULES.iter().map(|r| compile(r.pattern)).collect();
+        let pre = patterns
+            .iter()
+            .map(|p| p.capture_names().position(|n| n == Some("pre")))
+            .collect();
         let unless = RULES.iter().map(|r| r.unless.map(compile)).collect();
         Self {
             set: OnceLock::new(),
             groups,
             patterns,
             unless,
+            pre,
             today: suppress::today(),
             require_reason: false,
         }
@@ -171,6 +179,13 @@ impl Engine {
                 {
                     continue;
                 }
+                // Where the reported code starts: after the `pre` group and any spaces, so the
+                // column, the caret and the redaction all point at the same character.
+                let start = self.pre[i]
+                    .and_then(|g| self.patterns[i].captures(line)?.get(g))
+                    .map_or(m.start(), |pre| pre.end());
+                let start =
+                    start + (line[start..m.end()].len() - line[start..m.end()].trim_start().len());
                 let fix_allowed = match fix_allowed.iter().find(|(id, _)| *id == rule.id) {
                     Some(&(_, ok)) => ok,
                     None => {
@@ -184,13 +199,13 @@ impl Engine {
                     severity: rule.severity,
                     file: src.path.clone(),
                     line: line_no,
-                    column: line[..m.start()].chars().count() + 1,
+                    column: line[..start].chars().count() + 1,
                     message: rule.message,
-                    snippet: snippet(rule, line),
+                    snippet: snippet(rule, line, start),
                     fix: rule.fix,
                     fingerprint: fingerprint(rule.id, &src.path, line),
                     commit: None,
-                    span: span(rule, line, m.start(), m.end()),
+                    span: span(rule, line, start, m.end()),
                     fixable: fix_allowed && crate::fix::rewrite(rule.id, line).is_some(),
                 });
             }
@@ -206,7 +221,9 @@ impl Engine {
 fn redact_secret_lines(findings: &mut [Finding]) {
     let secret = |f: &Finding| RULES.iter().any(|r| r.id == f.rule_id && r.is_secret());
     for line in findings.chunk_by_mut(|a, b| a.line == b.line) {
-        if let Some(redacted) = line.iter().find(|f| secret(f)).map(|f| f.snippet.clone()) {
+        // The shortest one: it stops before the first secret on the line.
+        let redacted = line.iter().filter(|f| secret(f)).map(|f| &f.snippet);
+        if let Some(redacted) = redacted.min_by_key(|s| s.len()).cloned() {
             for f in line {
                 f.snippet.clone_from(&redacted);
                 f.span = None;
@@ -271,8 +288,6 @@ fn span(rule: &Rule, line: &str, start: usize, end: usize) -> Option<(usize, usi
     if rule.is_secret() {
         return None;
     }
-    // Some patterns also match the character before the keyword (`(^|[^.\w])eval`): skip its spaces.
-    let start = start + (line[start..end].len() - line[start..end].trim_start().len());
     let indent = line.len() - line.trim_start().len();
     let first = line[indent.min(start)..start].chars().count();
     let len = line[start..end].chars().count().max(1);
@@ -282,16 +297,23 @@ fn span(rule: &Rule, line: &str, start: usize, end: usize) -> Option<(usize, usi
 /// Longest snippet kept, in chars.
 const SNIPPET_CHARS: usize = 160;
 
-fn snippet(rule: &Rule, line: &str) -> String {
-    let line = line.trim();
-    let s: String = line.chars().take(SNIPPET_CHARS).collect();
+/// The trimmed line, cut to `SNIPPET_CHARS`. For a secret rule: at most `LOCATOR_CHARS` of the
+/// text before the match at byte `start`, and nothing of the match or after it. Cutting by
+/// position in the line instead printed the first 12 characters of a key that starts its line.
+fn snippet(rule: &Rule, line: &str, start: usize) -> String {
     if rule.is_secret() {
-        // Never print the secret itself: keep the first 12 characters as a locator.
-        format!("{}… (redacted)", s.chars().take(12).collect::<String>())
-    } else {
-        s
+        let before: String = line[..start]
+            .trim_start()
+            .chars()
+            .take(LOCATOR_CHARS)
+            .collect();
+        return format!("{before}… (redacted)");
     }
+    line.trim().chars().take(SNIPPET_CHARS).collect()
 }
+
+/// Longest part of a line shown before a redacted secret, in chars.
+const LOCATOR_CHARS: usize = 12;
 
 /// Stable across runs, versions and line moves: rule, path and the line's own text, whitespace collapsed.
 pub fn fingerprint(rule_id: &str, path: &str, line: &str) -> String {
@@ -514,6 +536,53 @@ mod tests {
         let line = concat!("key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"");
         let f = Engine::new().scan(&src("a.py", line));
         assert!(!f[0].snippet.contains("Q3XB4ZC7"), "{}", f[0].snippet);
+    }
+
+    #[test]
+    fn redaction_cuts_at_the_secret_wherever_it_sits() {
+        let key = concat!("AKIA", "Q3XB4ZC7RT2MLW9P");
+        let token = concat!("ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        let snippets = |text: &str| {
+            let found = Engine::new().scan(&src("a.env", text));
+            assert!(!found.is_empty(), "{text}");
+            found.into_iter().map(|f| f.snippet).collect::<Vec<_>>()
+        };
+        // The key starts the line: the first 12 characters of the line are the key's own.
+        for s in snippets(&format!("  {key}\n")) {
+            assert_eq!(s, "… (redacted)");
+        }
+        for s in snippets(&format!("k=\"{key}\"\n")) {
+            assert!(!s.contains("AKIA"), "{s}");
+        }
+        // Two secrets: every finding stops before the first, whichever rule reported it.
+        for s in snippets(&format!("a = [\"{token}\", \"{key}\"]\n")) {
+            assert_eq!(s, "a = [\"… (redacted)");
+        }
+        for s in snippets(&format!("a = [\"{key}\", \"{token}\"]\n")) {
+            assert_eq!(s, "a = [\"… (redacted)");
+        }
+    }
+
+    #[test]
+    fn column_and_caret_point_at_the_code_not_the_character_before_it() {
+        let e = Engine::new();
+        for (path, line, column) in [
+            ("a.py", "y = [eval(x)]", 6),
+            ("a.py", "y = foo(exec(x))", 9),
+            ("a.py", "eval(x)", 1),
+            ("a.js", "f(eval(x))", 3),
+            ("a.js", "run(execSync(`ls ${d}`))", 5),
+            ("a.js", "child_process.exec(`ls ${d}`)", 1),
+            ("a.sh", "true; eval \"$cmd\"", 7),
+            ("a.sh", "true;eval \"$cmd\"", 6),
+        ] {
+            let found = e.scan(&src(path, line));
+            assert!(!found.is_empty(), "{line}");
+            let f = &found[0];
+            assert_eq!(f.column, column, "{line}");
+            let indent = line.len() - line.trim_start().len();
+            assert_eq!(f.span.map(|s| s.0 + indent + 1), Some(column), "{line}");
+        }
     }
 
     #[test]

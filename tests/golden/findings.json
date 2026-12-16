@@ -10,10 +10,10 @@
       "message": "AWS access key ID in source",
       "rule_id": "SEC-001",
       "severity": "P0",
-      "snippet": "aws_key = \"A… (redacted)"
+      "snippet": "aws_key = \"… (redacted)"
     },
     {
-      "column": 9,
+      "column": 10,
       "file": "app/views.py",
       "fingerprint": "bbd49906c2c9e0de",
       "fix": "Parse instead of evaluating: json.loads or ast.literal_eval.",

@@ -1,10 +1,10 @@
 P0 SEC-001  AWS access key ID in source
  --> app/views.py:2:12
-2 | aws_key = "A… (redacted)
+2 | aws_key = "… (redacted)
   = fix: Revoke the key, move it to a secret store or environment variable, and purge it from history.
 
 P1 INJ-005  eval/exec on a non-literal
- --> app/views.py:3:9
+ --> app/views.py:3:10
 3 | result = eval(user_input)  # ``` fence breaker
   |          ^^^^^^
   = fix: Parse instead of evaluating: json.loads or ast.literal_eval.
