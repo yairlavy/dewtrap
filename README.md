@@ -61,7 +61,7 @@ cargo install --git https://github.com/yairlavy/dewtrap dewtrap
 ## Use
 
 ```sh
-dewtrap scan                      # the current directory (honors .gitignore and .dewtrapignore)
+dewtrap scan                      # the current directory (honors .gitignore and .dewtrapignore, in any directory)
 dewtrap scan --staged             # only what the next commit records, only added lines
 dewtrap scan --diff origin/main   # only lines added on this branch
 dewtrap scan --history            # every line ever added on HEAD, even if deleted later
@@ -69,6 +69,7 @@ dewtrap scan --history=origin/main..HEAD   # only the commits in a range
 dewtrap scan --format sarif -o dewtrap.sarif
 dewtrap scan --format md -o FIXPLAN.md   # a checklist to paste into an AI coding agent
 dewtrap scan --format github      # GitHub Actions annotations on the pull request
+dewtrap scan --report md=FIXPLAN.md --report sarif=dewtrap.sarif   # more reports from the same scan
 dewtrap rules                     # list rules
 dewtrap explain LLM-001           # why it matters, how to fix, examples
 ```
@@ -97,7 +98,7 @@ Exit codes: `0` clean, `1` a finding at or above `--fail-on` (default `P1`, or `
 dewtrap hook install --pre-push
 ```
 
-This installs a `pre-commit` hook running `dewtrap scan --staged` and a `pre-push` hook running `dewtrap scan --diff @{push}`. The [pre-commit](https://pre-commit.com) framework works too:
+This installs a `pre-commit` hook running `dewtrap scan --staged` and a `pre-push` hook running `dewtrap scan --diff @{push}`. On a branch with no upstream and no `origin/HEAD` the pre-push hook has nothing to compare with: it lets the push through and says so on stderr. The [pre-commit](https://pre-commit.com) framework works too:
 
 ```yaml
 repos:
@@ -180,7 +181,7 @@ Fixes run only in a scan of the working tree (not with `--staged` or `--diff`), 
 result = eval(expr)  # dewtrap:ignore INJ-005 reason="input is a constant table" expires=2027-06-30
 ```
 
-`dewtrap:ignore` alone silences every rule on the line; with IDs, only those. `reason="..."` and `expires=YYYY-MM-DD` are optional. After the `expires` date (UTC), or with a malformed date, the comment silences nothing and the finding comes back. With `--require-reason`, comments without a `reason="..."` silence nothing.
+`dewtrap:ignore` alone silences every rule on the line; with IDs, only those. IDs come first, in any case (`inj-005`), and may end with `.`, `:` or `;`; what follows them is free text. A first word shaped like an ID that names no rule (`INJ-999`, `UTF-8`) silences nothing. `reason="..."` and `expires=YYYY-MM-DD` are optional. After the `expires` date (UTC), or with a malformed date, the comment silences nothing and the finding comes back. With `--require-reason`, comments without a `reason="..."` silence nothing.
 
 ### Configuration
 

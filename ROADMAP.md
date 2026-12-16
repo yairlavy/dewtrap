@@ -5,9 +5,9 @@ Where dewtrap is going, roughly in order. Each item is a set of small pull reque
 ## Now
 
 - **First release (v0.1.0):** prebuilt binaries, install scripts, GitHub Action and agent plugins are ready; publishing the first tag makes them work without a Rust toolchain.
-- **Hardening from the December 2026 review** ([docs/research/2026-12-review-and-roadmap.md](docs/research/2026-12-review-and-roadmap.md)): a test that every scan mode finds the same in an all-new file, fuzz targets for the config, suppressions and report escaping, and known misses recorded per rule.
+- **Left from the December 2026 review** ([docs/research/2026-12-review-and-roadmap.md](docs/research/2026-12-review-and-roadmap.md)): known misses recorded per rule (`todo_bad`), one `git cat-file --batch` instead of a process per changed file (a 499-file diff takes 8 s, nearly all of it process starts), an attestation check in the installers, mutation testing for `config.rs`, `suppress.rs` and `report.rs`, and counting the per-rule findings cap after the baseline.
 
-Done since the last edit of this file: readable terminal output (colors, a caret under the match, `NO_COLOR`), and encodings (UTF-16 with a BOM is scanned; one NUL byte no longer hides a text file).
+Done since the last edit of this file: the cross-mode test, the fuzz targets for config, suppressions and reports, and the other open items of the review (section 7 of the document lists them with their pull requests).
 
 ## Next
 

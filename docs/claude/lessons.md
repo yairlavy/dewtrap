@@ -42,6 +42,9 @@ Mistakes made while building dewtrap with Claude Code, each with its cause and t
 | L34 widening a rule | rule `rules.md`; skill `rule-bench` step 6 |
 | L35 whose memory was measured | agent `finding-verifier` step 3; log |
 | L36 option-like file names | rule `hostile-input.md` |
+| L37 mirror the walk before re-implementing it | rule `hostile-input.md`; test `every_mode_reports_the_same_findings_for_new_files` |
+| L38 a second workspace's build is checked too | `ci.yml` job `fuzz targets build` |
+| L39 state an invariant as a property before trusting it | `tests/properties.rs` (the three properties that mirror the fuzz targets) |
 
 ## Git and GitHub
 
@@ -164,3 +167,14 @@ I branched from a local `origin/main` that was not fetched after a rebase-merge,
 
 **L36. The pre-commit framework appends file names to the command, so a tracked file named `--write-baseline=x` was read as an option and the hook passed (#47).**
 *Rule:* wherever another tool appends file names to a dewtrap command, the arguments end with `--`.
+
+## December 2026 follow-up (PRs #56 to #67)
+
+**L37. My first nested `.dewtrapignore` for git modes let a deeper file re-include a path under an ignored directory, and read each directory's file with its own `git cat-file` (#62).**
+*Why:* I wrote the semantics from memory of gitignore instead of from what the directory walk does, and did not time a real diff. The test that compares the modes showed the first; `--diff HEAD~200` on LangChain showed the second (11.1 s against 9.2 s). *Rule:* when a second code path must agree with an existing one, write the test that compares their output first, and time the git modes on a diff of a few hundred files, not only directory scans.
+
+**L38. `fuzz/Cargo.lock` had been stale for days: `cargo check --locked` in `fuzz/` failed on main and nothing reported it (#65).**
+*Why:* the fuzz crate is its own workspace, built only by the nightly `cargo fuzz run`, which rewrites the lock without a word. *Rule:* everything that is built at night is at least compiled on pull requests.
+
+**L39. Two invariants I wrote down for the new fuzz targets were false on main: an unclosed `reason="` swallowed `expires=`, and JSON output carried raw C1 and bidi characters (#65).**
+*Why:* both were "obviously true" from reading the code. *Rule:* an invariant goes into a property test and runs (here 30,000 cases) before it is written into a doc or an assurance row.
