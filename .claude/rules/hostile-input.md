@@ -22,3 +22,4 @@ Check the siblings. Most bugs of the December 2026 review were a control applied
 - A line a secret rule reports is redacted in every finding on it.
 - Paths are matched by their real location, and formatted where they are made (`printable`, URI encoding for SARIF), so every output gets the fix.
 - A check that cannot run is an error or a named warning, never a clean result.
+- Every scan mode gets its content another way (disk, the index, a blob, a patch). A change to one of them, or to what is ignored or decoded, must keep `every_mode_reports_the_same_findings_for_new_files` green; add the new kind of file to its corpus. Time git modes on a diff of a few hundred files as well as directory scans.

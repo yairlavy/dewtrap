@@ -33,7 +33,7 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | Misleading the terminal | Control and bidi characters from the repo are printed as `\u{..}` | `text_output_escapes_terminal_control_characters` |
 | Escapes through error messages | A ref with control characters is refused; git's stderr is escaped like repo text | `git_errors_cannot_carry_terminal_escapes` |
 | Misleading an AI agent reading the fix plan | Snippets and names sit inside fences and code spans they cannot close; the plan says its content is data; the verify command shell-quotes the path | Report cases in `tests/hostile.rs`, `tests/golden/findings.md` |
-| Leaking secrets through reports or logs | Secret snippets are redacted to a short prefix; config errors print no file content | Golden snapshots in `tests/golden/` |
+| Leaking secrets through reports or logs | A secret's snippet keeps at most 12 characters of the text before the match and nothing of the match; config errors print no file content | `redaction_cuts_at_the_secret_wherever_it_sits`, golden snapshots in `tests/golden/` |
 | `--fix=apply` writes outside the repo through a symlinked file or directory | Only regular files are rewritten; no directory between the file and its scan root (root included) may be a symlink; the canonical target must lie inside the canonical roots; the write is a rename, never a write through a link | `fix_never_writes_through_a_symlink_to_outside`, `fix_never_writes_under_a_symlinked_directory` |
 | A fix clobbers content changed since the scan, or corrupts encodings | Flagged lines must still match their fingerprints and the bytes must equal what was read (checked again right before the rename); only edited lines' bytes change; UTF-16, invalid UTF-8, binary and over-cap files are skipped; temp file opened `create_new` with the original's permissions | `fix_skips_a_file_changed_between_scan_and_write`, `fix_keeps_crlf_bom_and_untouched_bytes`, `fix_skips_utf16_invalid_utf8_and_oversized_files`, `fix_keeps_file_permissions` |
 | A fix overrides a reviewer's suppression or baseline, or a diff drives working-tree writes | Suppressed and baselined findings are never fixed; `--fix` with `--staged`, `--diff` or `--history` exits 2 | `fix_previews_applies_and_leaves_suppressed_and_baselined_lines`, `fix_refuses_git_modes` |
@@ -56,6 +56,14 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | A file named like an option (`--write-baseline=x`, `--fail-on=P0`) switches off the pre-commit framework hook, which appends file names to the command | The hook's `args` end with `--`; a user who sets `args` must keep it | `a_file_named_like_an_option_is_a_path_after_the_separator` |
 | A path in SARIF is read as another file (`C#/x.py` as `C` plus a fragment) | `artifactLocation.uri` is percent-encoded | `sarif_uris_are_percent_encoded`, `hostile_file_names_in_directory_mode` |
 | A model that triages findings is talked into hiding one by text in the repository | The triage skill may only confirm, explain or lower; every finding stays in its report; scanned text is data; the scan's exit code is unchanged by it | `skills/dewtrap-triage/SKILL.md` (instructions for an agent, not enforced by code) |
+| A sub-directory's `.dewtrapignore` added by the change under review hides its files, or the git modes and the directory walk disagree on what is ignored | Git modes read the ignore file of every directory above a changed file with the walk's semantics; with a base each is read from the base, and a differing one is named in a warning | `nested_ignore_files_count_in_git_modes`, `every_mode_reports_the_same_findings_for_new_files` |
+| A generated or hostile file floods the report (131,000 findings from 1 MiB), or a flood of one finding pushes another out | At most 1,000 findings per rule per file, counted per rule; the cut is announced on stderr with file and rule | `findings_are_capped_per_rule_so_one_rule_cannot_hide_another`, `findings_past_the_per_rule_cap_are_announced` |
+| A file is hidden by its encoding: UTF-16 without a BOM | Recognized by where its NULs sit and decoded; autofix refuses it | `scans_text_with_a_stray_nul_bom_or_utf16`, `fix_skips_utf16_invalid_utf8_and_oversized_files` |
+| A suppression outlives its date because `reason="` was never closed | The rest of the comment is still read for `expires=` | `an_unclosed_reason_does_not_swallow_the_expiry`, property test `suppression_needs_the_marker_and_a_reason_only_narrows_it` |
+| `--format json` carries a C1 control, DEL or bidi character from a file name or snippet into a terminal or CI log | JSON and SARIF output writes them as `\uXXXX` escapes; `printable` and `json_safe` share one definition | `json_and_sarif_escape_what_the_serializer_leaves_raw`, property test `reports_never_carry_raw_control_characters` |
+| A `#!` line is used to change which rules run | It can only add a language's rules to a file named without an extension, never remove one | `a_script_without_an_extension_gets_the_rules_of_its_shebang` |
+| A workflow pins the Action to a commit but runs a newer scanner | The Action installs the version of its own checkout and builds that checkout when no release matches; `latest` only on request | `action-test.yml` (sub-directory job checks the installed version) |
+| A check that did not run reads as a pass: the pre-push hook without an upstream | The hook prints a warning that nothing was scanned (it still lets the push through) | `pre_push_hook_says_when_it_has_nothing_to_compare_with` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
@@ -68,7 +76,12 @@ These are tracked in the roadmap and in `docs/SECURITY_TESTING.md`:
 - The staged (pre-commit) mode trusts the working tree's `.dewtrap.toml` and `.dewtrapignore`, because it runs on the developer's own machine. So does a directory scan (`dewtrap scan .`): in CI on a pull request, use `--diff`.
 - A file named on the command line is still scanned when only `.gitignore` or `.dewtrapignore` lists it.
 - git's own memory use for the text diff of a very large blob is outside dewtrap's control.
-- The redacted form of a secret line keeps its first 12 characters, which can include the start of the secret when the secret starts the line.
+- The redacted form of a secret line keeps up to 12 characters of the text before the match. A second secret that no rule recognizes, standing in those 12 characters, would be shown.
+- The cap of 1,000 findings per rule per file is applied before the baseline: in a file with more than 1,000 baselined findings of one rule, a new one past the first 1,000 is not reported (the warning is printed on every run).
+- UTF-16 without a BOM is recognized only when most of its text is Latin-1; in other scripts it is still skipped as binary, without a warning.
+- In `--history`, a script named without an extension is scoped by its `#!` line only in the commit that added line 1.
+- The pre-push hook lets a push through when it has no upstream and no `origin/HEAD`; it warns, it does not scan.
+- The new fuzz targets (`config`, `suppress`, `report`) are built on every pull request but run only in the nightly workflow.
 
 ## Changing a control
 

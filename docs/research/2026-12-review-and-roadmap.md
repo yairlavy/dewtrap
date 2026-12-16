@@ -87,3 +87,26 @@ Precision and recall: dewtrap already publishes both with confidence intervals (
 5. `git cat-file --batch` instead of one process per changed file.
 6. Attestation check in the installers.
 7. New CICD rules from the zizmor list, each after a false-positive review.
+
+## 7. Follow-up (16 December 2026)
+
+The open items of sections 4 to 6 and the unverified candidates of the bug hunt were each checked first (a failing test or a reproduced command) and then fixed. Numbers were measured in the same shared container on that date.
+
+| Item | Checked how | Result |
+|---|---|---|
+| Suppressions: hyphenated first word, lower-case ID, ID followed by a period | 5-line file on main: 3 findings that should be silenced, 1 silenced that should not | fixed, #56 |
+| Column off by one | `y = [eval(x)]` reported column 5 | fixed for the four patterns with a leading character, #57 |
+| Redaction by line prefix | a line that is an AWS key ID printed 12 of its 20 characters | redacted at the match, #57 |
+| No cap on findings | 1 MiB of `eval(x)`: 131,000 findings, 42 MB of JSON | 1,000 per rule per file, with a warning, #60 |
+| Pre-push hook silent without an upstream | hook run in a repository with no remote: exit 0, empty stderr | warns, #58 |
+| UTF-16 without a BOM | same text with and without BOM: findings only with | decoded, #59 |
+| SARIF `columnKind` | absent from the output | declared, #61 |
+| `.dewtrapignore` in sub-directories ignored by git modes | directory scan 3 files, `--staged` 7 | read in every mode, from the base where there is one, #62 |
+| Action: `latest` and the default-branch fallback defeat a pin; three scans; sub-directory SARIF paths | read in `action.yml`; steps run locally with a counting wrapper | own version by default, one scan (`--report`), root-relative paths, #63 |
+| Scripts without an extension, `.vue`, `.svelte` | sample folder: 0 findings on main, 5 after | scoped by `#!` line and extension, #64 |
+| Metamorphic test, fuzz targets | written; the test fails on the commit before #62 | added, #65 |
+| CICD-004 and `github.head_ref` | 117 uses in 1,051 workflow files of 20 projects, none in shell | matched on shell-shaped lines only; 0 new hits on that corpus, #66 |
+
+Two more bugs came out of the new property tests and were fixed with them in #65: a `reason="` without its closing quote swallowed `expires=`, so the suppression never ended; and `--format json` wrote C1 control characters, DEL and bidi overrides raw, because the serializer escapes only C0 controls. The fuzz crate had also stopped resolving with `--locked` without anything reporting it; it is now built on every pull request.
+
+Still open: `todo_bad` per rule, `git cat-file --batch`, the attestation check in the installers, mutation testing for the three files named in section 4, and the cap counted after the baseline. The new fuzz targets were compiled but have not yet run (they need nightly Rust; the nightly workflow runs them).
