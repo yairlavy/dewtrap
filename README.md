@@ -135,12 +135,12 @@ jobs:
 
 | Input | Default | |
 |---|---|---|
-| `version` | `latest` | Release to install, or a tag like `v0.1.0` |
+| `version` | the Action's own version | Release to install: a tag like `v0.1.0`, or `latest`. By default the version of the Action ref you pinned |
 | `fail-on` | `P1` | Fail the job on a finding at or above this severity, after the reports are written |
 | `base` | the PR base SHA | Scan only lines added since this ref; `''` scans the whole directory |
 | `sarif` | `true` | Upload SARIF to code scanning (needs `security-events: write`; use `false` on forks or private repos without GitHub Advanced Security) |
 | `summary` | `true` | Write the Markdown report to the job summary |
-| `working-directory` | `.` | Where to scan from |
+| `working-directory` | `.` | Directory to scan; report paths stay relative to the repository root |
 
 Outputs: `exit-code` (`0` or `1`), `markdown-file`, `sarif-file`. Runs on Linux, macOS and Windows runners. Until the first release is published the action builds dewtrap from source with `cargo`, which takes a few minutes and needs Rust on the runner (GitHub-hosted runners have it).
 

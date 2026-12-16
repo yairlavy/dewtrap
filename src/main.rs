@@ -67,6 +67,11 @@ struct ScanArgs {
     /// Write the report here instead of stdout.
     #[arg(long, short)]
     output: Option<PathBuf>,
+    /// Also write the report in FORMAT to PATH, from the same scan (repeatable):
+    /// --report md=plan.md --report sarif=out.sarif. The main report still goes to stdout or -o.
+    #[arg(long, value_name = "FORMAT=PATH", value_parser = parse_report,
+          conflicts_with = "write_baseline")]
+    report: Vec<(Format, PathBuf)>,
     /// Color the text report. auto: only on a terminal, and not when NO_COLOR is set
     /// (CLICOLOR_FORCE forces it). A file written with -o is never colored.
     #[arg(long, value_enum, default_value_t = ColorChoice::Auto)]
@@ -111,6 +116,15 @@ enum Format {
     Md,
     /// GitHub Actions workflow commands: annotations on the pull request.
     Github,
+}
+
+/// `FORMAT=PATH` for `--report`.
+fn parse_report(s: &str) -> Result<(Format, PathBuf), String> {
+    let (format, path) = s
+        .split_once('=')
+        .filter(|(_, path)| !path.is_empty())
+        .ok_or("expected FORMAT=PATH, for example sarif=out.sarif")?;
+    Ok((Format::from_str(format, true)?, PathBuf::from(path)))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -229,13 +243,13 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
             Some(base) => load_base_config(args, &root, base)?,
             None => load_config(args, &root)?,
         };
-        let ignore = ignore_file(&root, args.diff.as_deref())?;
+        let ignore = Ignores::new(&root, args.diff.as_deref())?;
         let target = match &args.diff {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
         };
         let sources = git::sources(&root, &target, |p| {
-            !ignore.matched_path_or_any_parents(p, false).is_ignore()
+            !ignore.ignored(p)
                 && !config
                     .as_ref()
                     .is_some_and(|c| c.excluded(&root.join(p), false))
@@ -301,13 +315,19 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         }
     }
 
-    let out = diff.unwrap_or_else(|| match args.format {
-        Format::Text => report::text(&findings, use_color(args.color, args.output.is_some())),
+    let render = |format, color| match format {
+        Format::Text => report::text(&findings, color),
         Format::Json => report::json(&findings, &warnings),
         Format::Sarif => report::sarif(&findings),
         Format::Md => report::markdown(&findings),
         Format::Github => report::github(&findings),
-    });
+    };
+    for (format, path) in &args.report {
+        std::fs::write(path, render(*format, false))
+            .with_context(|| format!("cannot write report {}", path.display()))?;
+    }
+    let out =
+        diff.unwrap_or_else(|| render(args.format, use_color(args.color, args.output.is_some())));
     match &args.output {
         Some(path) => {
             std::fs::write(path, out)
@@ -334,14 +354,14 @@ fn history(args: &ScanArgs, engine: &Engine, spec: &str) -> Result<(Vec<Finding>
         Some(base) => load_base_config(args, &root, base)?,
         None => load_config(args, &root)?,
     };
-    let ignore = ignore_file(&root, base)?;
+    let ignore = Ignores::new(&root, base)?;
     let mut findings = Vec::new();
     // Each commit's sources are scanned at once and dropped, so only findings pile up.
     git::history(
         &root,
         spec,
         |p| {
-            !ignore.matched_path_or_any_parents(p, false).is_ignore()
+            !ignore.ignored(p)
                 && !config
                     .as_ref()
                     .is_some_and(|c| c.excluded(&root.join(p), false))
@@ -374,28 +394,98 @@ fn fails(findings: &[Finding], threshold: Severity) -> bool {
     findings.iter().any(|f| f.severity <= threshold)
 }
 
-/// The root `.dewtrapignore` for a git-mode scan. With a `base` (--diff, or a --history range) it
-/// is read where HEAD forked from the base, like the config: the change under review must not be
-/// able to list its own files as ignored.
-fn ignore_file(root: &Path, base: Option<&str>) -> Result<Gitignore> {
-    let mut b = GitignoreBuilder::new(root);
-    match base {
-        None => {
-            b.add(root.join(IGNORE_FILE)); // a missing file just adds no patterns
-        }
-        Some(base) => {
-            let at_base = git::file_at_fork(root, base, IGNORE_FILE)?;
-            if std::fs::read(root.join(IGNORE_FILE)).ok() != at_base {
-                eprintln!(
-                    "dewtrap: warning: {IGNORE_FILE} differs from the base ({base}); using the base version"
-                );
+/// The `.dewtrapignore` files of a git-mode scan: the root's and one per directory above a
+/// changed file, as the directory walk reads them. With a `base` (--diff, or a --history range)
+/// each is read where HEAD forked from the base, like the config: the change under review must
+/// not be able to list its own files as ignored. Files are read on first use, once per directory.
+struct Ignores<'a> {
+    root: &'a Path,
+    /// The base as given, the commit where HEAD forked from it, and the ignore files in it.
+    base: Option<(&'a str, String, HashSet<String>)>,
+    /// Directory (`""` is the root, else `a/b`) to its patterns, if it has an ignore file.
+    by_dir: std::cell::RefCell<std::collections::HashMap<String, Option<Gitignore>>>,
+}
+
+impl<'a> Ignores<'a> {
+    /// # Errors
+    ///
+    /// `base` looks like an option, or git cannot find where HEAD forked from it.
+    fn new(root: &'a Path, base: Option<&'a str>) -> Result<Self> {
+        let base = match base {
+            Some(base) => {
+                let fork = git::fork(root, base)?;
+                let files = git::files_named(root, &fork, IGNORE_FILE)?;
+                Some((base, fork, files))
             }
-            for line in String::from_utf8_lossy(&at_base.unwrap_or_default()).lines() {
-                let _ = b.add_line(None, line); // a bad pattern is skipped, as when read from disk
+            None => None,
+        };
+        Ok(Self {
+            root,
+            base,
+            by_dir: std::cell::RefCell::default(),
+        })
+    }
+
+    fn load(&self, dir: &str) -> Option<Gitignore> {
+        let name = if dir.is_empty() {
+            IGNORE_FILE.to_string()
+        } else {
+            format!("{dir}/{IGNORE_FILE}")
+        };
+        let on_disk = std::fs::read(self.root.join(&name)).ok();
+        let bytes = match &self.base {
+            None => on_disk,
+            Some((base, fork, files)) => {
+                let at_base = files
+                    .contains(&name)
+                    .then(|| git::file_at(self.root, fork, &name))
+                    .flatten();
+                if on_disk != at_base {
+                    eprintln!(
+                        "dewtrap: warning: {} differs from the base ({base}); using the base version",
+                        report::printable(&name)
+                    );
+                }
+                at_base
+            }
+        };
+        bytes.map(|bytes| {
+            let mut b = GitignoreBuilder::new(self.root.join(dir));
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                let _ = b.add_line(None, line); // a bad pattern is skipped, as in the directory walk
+            }
+            b.build().unwrap_or_else(|_| Gitignore::empty())
+        })
+    }
+
+    /// Whether the directory walk would skip `path` (repo-relative, `/`-separated): the path or
+    /// one of the directories above it is ignored. Once a directory is ignored nothing below it
+    /// can be re-included, since the walk never enters it.
+    fn ignored(&self, path: &str) -> bool {
+        let ends = path.match_indices('/').map(|(i, _)| i);
+        ends.chain([path.len()])
+            .any(|end| self.matches(&path[..end], end < path.len()))
+    }
+
+    /// Whether the ignore files above `path` ignore this one entry. The deepest file with a
+    /// matching pattern decides, so a sub-directory can re-include (`!name`) a parent's pattern.
+    fn matches(&self, path: &str, is_dir: bool) -> bool {
+        let mut dir = path;
+        loop {
+            dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+            let mut by_dir = self.by_dir.borrow_mut();
+            let ignore = by_dir
+                .entry(dir.to_string())
+                .or_insert_with(|| self.load(dir));
+            let below = path[dir.len()..].trim_start_matches('/');
+            match ignore.as_ref().map(|i| i.matched(below, is_dir)) {
+                Some(ignore::Match::Ignore(_)) => return true,
+                Some(ignore::Match::Whitelist(_)) => return false,
+                _ if dir.is_empty() => return false,
+                _ => {}
             }
         }
     }
-    Ok(b.build().unwrap_or_else(|_| Gitignore::empty()))
 }
 
 /// Walks paths honoring .gitignore, .dewtrapignore and the config's excludes. Hidden files are

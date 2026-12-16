@@ -52,3 +52,30 @@ jobs:
           set -euo pipefail
           test "$CODE" = 0
           grep -q '^# dewtrap fix plan' "$MD"
+      - name: a finding in a sub-directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p action-test-fixture/pkg
+          printf 'eval(x)\n' > action-test-fixture/pkg/a.py
+      - name: dewtrap on a sub-directory
+        id: sub
+        uses: ./ # zizmor: ignore[self-repository] tests this checkout's action.yml; actionlint rejects `$/`
+        with:
+          fail-on: P0
+          sarif: "false"
+          base: ""
+          working-directory: action-test-fixture
+      - name: check the sub-directory scan
+        shell: bash
+        env:
+          CODE: ${{ steps.sub.outputs.exit-code }}
+          MD: ${{ steps.sub.outputs.markdown-file }}
+        run: |
+          set -euo pipefail
+          test "$CODE" = 0
+          # Only the sub-directory is scanned, and its paths are relative to the repository root.
+          grep -q 'action-test-fixture/pkg/a.py:1' "$MD"
+          test "$(grep -c '^- \[ \]' "$MD")" = 1
+          # The default version is this checkout's own, not `latest`.
+          test "$(dewtrap --version)" = "dewtrap $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
