@@ -41,7 +41,7 @@ fn parse_day(s: &str) -> Option<Day> {
 /// Without IDs (or when free text comes first) it silences every rule. IDs match in any case. A suppression past its
 /// `expires` date, or with a malformed one, silences nothing, and so does one without a
 /// `reason="..."` when `require_reason` is set.
-pub(crate) fn suppressed(line: &str, id: &str, today: Day, require_reason: bool) -> bool {
+pub fn suppressed(line: &str, id: &str, today: Day, require_reason: bool) -> bool {
     let Some((_, rest)) = line.split_once("dewtrap:ignore") else {
         return false;
     };
@@ -49,7 +49,9 @@ pub(crate) fn suppressed(line: &str, id: &str, today: Day, require_reason: bool)
     let (rest, reason) = match rest.split_once("reason=\"") {
         Some((before, after)) => match after.split_once('"') {
             Some((reason, tail)) => (format!("{before} {tail}"), Some(reason)),
-            None => (before.to_string(), Some(after)),
+            // No closing quote: the rest is the reason, and is still read for `expires=`. Cut
+            // off instead, a forgotten quote made the suppression outlive its date.
+            None => (format!("{before} {after}"), Some(after)),
         },
         None => (rest.to_string(), None),
     };
@@ -187,6 +189,25 @@ mod tests {
         assert!(!s("# dewtrap:ignore INJ-005 expires=soon", "INJ-005"));
         assert!(s(r#"# dewtrap:ignore reason="trusted-input""#, "INJ-005"));
         assert!(s("# dewtrap:ignore expires=2027-01-01", "INJ-005"));
+    }
+
+    #[test]
+    fn an_unclosed_reason_does_not_swallow_the_expiry() {
+        let open = r#"# dewtrap:ignore INJ-005 reason="legacy code expires=2026-12-03"#;
+        assert!(!s(open, "INJ-005"));
+        assert!(s(&open.replace("12-03", "12-04"), "INJ-005"));
+        assert!(!s(r#"# dewtrap:ignore reason=" expires=soon"#, "INJ-005"));
+        // It still counts as a reason, and a date inside a closed reason is only text.
+        assert!(suppressed(
+            &open.replace("12-03", "12-04"),
+            "INJ-005",
+            TODAY,
+            true
+        ));
+        assert!(s(
+            r#"# dewtrap:ignore reason="was expires=1999-01-01 before""#,
+            "INJ-005"
+        ));
     }
 
     #[test]

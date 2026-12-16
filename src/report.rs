@@ -115,17 +115,36 @@ pub fn printable(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\t' => c.to_string(),
-            c if c.is_control()
-                || matches!(
-                    c,
-                    '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}'
-                ) =>
-            {
-                format!("\\u{{{:x}}}", c as u32)
-            }
+            c if steers_a_terminal(c) => format!("\\u{{{:x}}}", c as u32),
             c => c.to_string(),
         })
         .collect()
+}
+
+/// Control characters (C0, DEL, C1), bidi overrides and isolates, and the Unicode line
+/// separators: what [`printable`] and [`json_safe`] never let through raw.
+fn steers_a_terminal(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}'
+        )
+}
+
+/// Serialized JSON with every character a terminal acts on written as a `\uXXXX` escape. The
+/// serializer escapes only C0 controls, so a snippet could carry a raw C1 control (U+009B starts
+/// an escape sequence) or a bidi override into a CI log. Such characters occur only inside
+/// strings, where the escape means the same character: the parsed document does not change.
+fn json_safe(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c != '\n' && steers_a_terminal(c) {
+            let _ = write!(out, "\\u{:04x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The one-line count that ends every text report; printed to stderr when the report goes to a file.
@@ -151,7 +170,7 @@ pub fn json(findings: &[Finding], config_warnings: &[String]) -> String {
         "config_warnings": config_warnings,
         "findings": findings
     });
-    format!("{v:#}") // pretty-printed, like to_string_pretty, but a Value cannot fail to print
+    json_safe(&format!("{v:#}")) // pretty-printed, like to_string_pretty, but a Value cannot fail to print
 }
 
 /// SARIF 2.1.0 for GitHub code scanning and other tools: every rule, then every finding.
@@ -240,7 +259,7 @@ pub fn sarif(findings: &[Finding]) -> String {
             "results": results
         }]
     });
-    format!("{v:#}")
+    json_safe(&format!("{v:#}"))
 }
 
 /// A repo-relative path as an RFC 3986 URI reference, which SARIF's `artifactLocation.uri` must
@@ -444,6 +463,30 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("\\u{1b}"));
+    }
+
+    #[test]
+    fn json_and_sarif_escape_what_the_serializer_leaves_raw() {
+        // C1 CSI, DEL, a bidi override and a line separator: none is escaped by serde_json.
+        let hostile = "\u{9b}2J\u{7f}\u{202e}\u{2028}!";
+        let found = Engine::new().scan(&Source {
+            path: format!("a{hostile}.py"),
+            text: format!("eval(x) # {hostile}\n"),
+            added: None,
+        });
+        let out = json(&found, &[hostile.to_string()]);
+        assert!(out.contains("\\u009b") && out.contains("\\u202e"), "{out}");
+        // SARIF carries the path percent-encoded and no snippet; it is checked all the same.
+        for out in [out, sarif(&found)] {
+            assert!(
+                !out.chars().any(|c| c != '\n' && steers_a_terminal(c)),
+                "{out:?}"
+            );
+        }
+        // The escapes are JSON's own: a parser gives back the same text.
+        let v: serde_json::Value = serde_json::from_str(&json(&found, &[])).unwrap();
+        assert_eq!(v["findings"][0]["file"], format!("a{hostile}.py"));
+        assert_eq!(v["findings"][0]["snippet"], format!("eval(x) # {hostile}"));
     }
 
     #[test]
