@@ -480,6 +480,26 @@ fn files_left_out_are_reported_not_silently_clean() {
 }
 
 #[cfg(unix)]
+/// One rule repeated on every line of a file is cut at the cap, with a warning that names the
+/// file and the rule: a cut that is not announced would read as "that was all".
+#[test]
+fn findings_past_the_per_rule_cap_are_announced() {
+    let dir = repo("findings-cap");
+    let cap = dewtrap::scan::MAX_FINDINGS_PER_RULE;
+    std::fs::write(dir.join("gen.py"), "eval(x)\n".repeat(cap + 1)).unwrap();
+    std::fs::write(dir.join("ok.py"), "eval(x)\n".repeat(3)).unwrap();
+    let out = dewtrap(&dir, &["scan", "--format", "json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["findings"].as_array().unwrap().len(), cap + 3);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let warnings: Vec<&str> = stderr.lines().filter(|l| l.contains("warning")).collect();
+    assert_eq!(warnings.len(), 1, "{stderr}");
+    assert!(
+        warnings[0].contains("gen.py") && warnings[0].contains("INJ-005"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_skipped_file_name_cannot_carry_terminal_escapes() {
     let dir = repo("not-scanned-escape");

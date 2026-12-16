@@ -370,7 +370,8 @@ fn many_fixable_findings_are_not_quadratic() {
     let dir = tmp("fixable");
     std::fs::write(dir.join("a.py"), "d = yaml.load(f)\n".repeat(60_000)).unwrap();
     let found = json(&dir, &["scan"]);
-    assert_eq!(found.len(), 60_000);
+    // One rule on every line: the report stops at the per-rule cap, which also bounds this work.
+    assert_eq!(found.len(), dewtrap::scan::MAX_FINDINGS_PER_RULE);
     assert!(found.iter().all(|f| f["fixable"] == true));
     let _ = std::fs::remove_dir_all(&dir);
 }
