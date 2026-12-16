@@ -297,7 +297,10 @@ fn plan_file(
     if bytes.len() > MAX_FILE_BYTES {
         return Err("it is over the 1 MiB size cap");
     }
-    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+    if bytes.starts_with(&[0xff, 0xfe])
+        || bytes.starts_with(&[0xfe, 0xff])
+        || scan::utf16_without_bom(&bytes).is_some()
+    {
         return Err("UTF-16 files are not rewritten");
     }
     if scan::from_bytes(String::new(), &bytes, None).is_none() {
