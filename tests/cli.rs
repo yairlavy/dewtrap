@@ -584,6 +584,10 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         ("pkg/src.py".into(), line.as_bytes().to_vec()),
         ("pkg/gen/out.py".into(), line.as_bytes().to_vec()), // ignored by pkg/.dewtrapignore
         ("no-newline.py".into(), line.trim_end().as_bytes().to_vec()),
+        (
+            "bare-cr.py".into(),
+            format!("# dewtrap:ignore\r{line}").into_bytes(),
+        ),
     ]);
     for (path, bytes) in &files {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
@@ -627,6 +631,7 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         "u16-no-bom.py",
         "pkg/src.py",
         "no-newline.py",
+        "bare-cr.py",
     ] {
         let file = format!("\"file\":\"{odd}\"");
         assert!(

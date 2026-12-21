@@ -133,12 +133,17 @@ impl Engine {
     /// Scans one file, in line order.
     pub fn scan(&self, src: &Source) -> Vec<Finding> {
         let ids = applicable(&scope_path(&src.path, &src.text));
+        // `^` and `$` in the prefilter must see the same lines as the loop below.
+        // One search per character: a search for any of the three decodes every character.
+        let split = OTHER_LINE_ENDS.iter().any(|&c| src.text.contains(c));
+        let normalized = split.then(|| src.text.replace(OTHER_LINE_ENDS, "\n"));
+        let text = normalized.as_deref().unwrap_or(&src.text);
         let candidates: Vec<usize> = match self.groups.iter().find(|(g, _)| *g == ids) {
-            Some((g, sets)) => matching(sets.get_or_init(|| build_sets(g)), &src.text),
+            Some((g, sets)) => matching(sets.get_or_init(|| build_sets(g)), text),
             None => matching(
                 self.set
                     .get_or_init(|| build_sets(&(0..RULES.len()).collect::<Vec<_>>())),
-                &src.text,
+                text,
             )
             .into_iter()
             .filter(|i| ids.contains(i))
@@ -167,8 +172,7 @@ impl Engine {
         let mut fix_allowed: Vec<(&str, bool)> = Vec::new();
         let mut counts = vec![0; candidates.len()];
         let mut out = Vec::new();
-        for (n, line) in src.text.lines().enumerate() {
-            let line_no = n + 1;
+        for (line_no, at, whole, line) in lines(&src.text, split) {
             if let Some(added) = added {
                 while added.get(next).is_some_and(|r| r.1 < line_no) {
                     next += 1;
@@ -222,20 +226,46 @@ impl Engine {
                     severity: rule.severity,
                     file: src.path.clone(),
                     line: line_no,
-                    column: line[..start].chars().count() + 1,
+                    column: whole[..at + start].chars().count() + 1,
                     message: rule.message,
                     snippet: snippet(rule, line, start),
                     fix: rule.fix,
                     fingerprint: fingerprint(rule.id, &src.path, line),
                     commit: None,
                     span: span(rule, line, start, m.end()),
-                    fixable: fix_allowed && crate::fix::rewrite(rule.id, line).is_some(),
+                    // A fix rewrites whole `\n` lines, so part of one is left to a person.
+                    fixable: fix_allowed
+                        && line.len() == whole.len()
+                        && crate::fix::rewrite(rule.id, line).is_some(),
                 });
             }
         }
         redact_secret_lines(&mut out);
         out
     }
+}
+
+/// What ends a line for the languages scanned, besides `\n`: Python and old Mac files use a bare
+/// `\r`, JavaScript also U+2028 and U+2029. An editor shows a new line there; matched as one line,
+/// `# dewtrap:ignore\reval(x)` silenced the whole rest of the file.
+const OTHER_LINE_ENDS: [char; 3] = ['\r', '\u{2028}', '\u{2029}'];
+
+/// The lines of `text` as (number, byte offset in the `\n` line, the `\n` line, the line).
+/// Numbers count `\n` only, as git and code scanning do. `split`: also end lines at
+/// [`OTHER_LINE_ENDS`].
+fn lines(text: &str, split: bool) -> impl Iterator<Item = (usize, usize, &str, &str)> {
+    text.lines().enumerate().flat_map(move |(n, whole)| {
+        let mut rest = Some(whole);
+        std::iter::from_fn(move || {
+            let line = rest.take()?;
+            let at = whole.len() - line.len();
+            if split && let Some((line, after)) = line.split_once(OTHER_LINE_ENDS) {
+                rest = Some(after);
+                return Some((n + 1, at, whole, line));
+            }
+            Some((n + 1, at, whole, line))
+        })
+    })
 }
 
 /// A line that holds a secret is redacted in every finding on it, not only in the secret rule's
@@ -804,6 +834,30 @@ mod tests {
         assert!(skipped(
             &[&b"\xff\xfe\0\0"[..], &b"a\0\0\0".repeat(100)].concat()
         ));
+    }
+
+    #[test]
+    fn a_bare_cr_and_the_javascript_separators_end_a_line() {
+        let e = Engine::new();
+        for (path, end) in [("a.py", "\r"), ("a.js", "\u{2028}"), ("a.js", "\u{2029}")] {
+            // As one line, the comment silenced the call after it, and `^debugger` was mid-line.
+            let text = format!("a = 1 // dewtrap:ignore{end}  y = eval(x){end}debugger;{end}\nb\n");
+            let found = e.scan(&src(path, &text));
+            let got: Vec<_> = found.iter().map(|f| (f.rule_id, f.line)).collect();
+            let want = [
+                (if path == "a.py" { "INJ-005" } else { "INJ-006" }, 1),
+                ("SLOP-003", 1),
+            ];
+            assert_eq!(got, want, "{end:?}");
+            assert_eq!(found[0].snippet, "y = eval(x)");
+            // The line number is git's, so the column counts from git's line start as well.
+            let column = text[..text.find("eval").unwrap()].chars().count() + 1;
+            assert_eq!(found[0].column, column, "{end:?}");
+        }
+        // Fixes rewrite whole `\n` lines, so a finding on part of one has none.
+        let fixable = |text: &str| e.scan(&src("a.py", text))[0].fixable;
+        assert!(fixable("get(u, verify=False)\r\n"));
+        assert!(!fixable("get(u, verify=False)\rx\n"));
     }
 
     #[test]
