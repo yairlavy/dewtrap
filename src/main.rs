@@ -277,7 +277,7 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         let mut fps: Vec<&str> = findings.iter().map(|f| f.fingerprint.as_str()).collect();
         fps.sort_unstable();
         fps.dedup();
-        std::fs::write(path, fps.join("\n") + "\n")
+        write_new(path, &(fps.join("\n") + "\n"))
             .with_context(|| format!("cannot write baseline {}", path.display()))?;
         eprintln!(
             "dewtrap: wrote {} fingerprints to {}",
@@ -323,14 +323,14 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         Format::Github => report::github(&findings),
     };
     for (format, path) in &args.report {
-        std::fs::write(path, render(*format, false))
+        write_new(path, &render(*format, false))
             .with_context(|| format!("cannot write report {}", path.display()))?;
     }
     let out =
         diff.unwrap_or_else(|| render(args.format, use_color(args.color, args.output.is_some())));
     match &args.output {
         Some(path) => {
-            std::fs::write(path, out)
+            write_new(path, &out)
                 .with_context(|| format!("cannot write report {}", path.display()))?;
             eprintln!("{}", report::summary(&findings));
         }
@@ -341,6 +341,19 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Writes a report or a baseline, but never through a symlink: the scanned repo can hold a
+/// `report.md` that points at `~/.ssh/authorized_keys`, and the report carries text it chose.
+/// `/dev/stdout` is a link too, and is the user's own.
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+    let link = path.symlink_metadata().is_ok_and(|m| m.is_symlink());
+    if link && !path.starts_with("/dev") {
+        return Err(std::io::Error::other(
+            "it is a symlink, which could point anywhere; delete it or name its target",
+        ));
+    }
+    std::fs::write(path, text)
 }
 
 /// Findings on the lines each commit in `spec` added, newest commit first. For a range
