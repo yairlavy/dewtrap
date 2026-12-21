@@ -356,7 +356,8 @@ pub fn history(
         "--no-notes",
         // For a merge, only what differs from every parent: lines that no branch had, written while
         // merging. Without it a secret added in a merge commit was in no diff at all.
-        "--diff-merges=dense-combined",
+        // `--cc` and not its newer name, `--diff-merges=dense-combined`, which needs git 2.31.
+        "--cc",
     ];
     args.extend(PINNED);
     args.extend([spec, "--"]);
