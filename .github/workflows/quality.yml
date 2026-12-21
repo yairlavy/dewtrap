@@ -35,7 +35,12 @@ jobs:
       - run: cargo llvm-cov --locked --summary-only --fail-under-lines 95
 
   mutants:
+    name: mutants (${{ matrix.shard }}/4)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -49,14 +54,22 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-mutants
-      - name: Mutate the engine and the diff parser
+      - name: Mutate every file that holds a security decision
+        env:
+          SHARD: ${{ matrix.shard }}/4
         run: |
+          # A mutant can loop while it allocates (`read_line_capped` returning Ok(true) takes
+          # 0.5 GB a second): it used up the runner's memory, and the runner was shut down before
+          # the timeout. With a limit its allocation fails, so the test fails: caught.
+          ulimit -v 6000000
           status=0
-          cargo mutants --file src/scan.rs --file src/git.rs --timeout 300 --jobs 2 || status=$?
+          cargo mutants --file src/scan.rs --file src/git.rs --file src/config.rs \
+            --file src/suppress.rs --file src/report.rs --file src/fix.rs \
+            --shard "$SHARD" --timeout 300 --jobs 2 || status=$?
           # 2 = missed mutants, 3 = timeouts: both are findings for the report. Anything else is a failure.
           case "$status" in 0 | 2 | 3) ;; *) exit "$status" ;; esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutants.out
+          name: mutants.out-${{ matrix.shard }}
           path: mutants.out/
