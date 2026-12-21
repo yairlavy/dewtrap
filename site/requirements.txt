@@ -1,6 +1,6 @@
 # Docs site toolchain, exact versions with hashes. Regenerate after editing requirements.in:
 #   pip-compile --generate-hashes --strip-extras --no-header --allow-unsafe -o requirements.txt requirements.in
-# Resolved on Linux, Python 3.13 (what .github/workflows/docs.yml uses).
+# Resolved on Linux, Python 3.13.
 babel==2.19.0 \
     --hash=sha256:6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b \
     --hash=sha256:fddd2cbbbac7c299af3c2880be23609c331bd94f0912baca6cb0abfe054dfc27
