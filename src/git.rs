@@ -354,17 +354,20 @@ pub fn history(
         "--no-show-signature",
         "--root",
         "--no-notes",
-        // shortcut: merges show no diff, so lines only a merge's conflict resolution added are not
-        // scanned; parse `--cc` output if that matters.
-        "--diff-merges=off",
+        // For a merge, only what differs from every parent: lines that no branch had, written while
+        // merging. Without it a secret added in a merge commit was in no diff at all.
+        "--diff-merges=dense-combined",
     ];
     args.extend(PINNED);
     args.extend([spec, "--"]);
     let (mut commit, mut sources, mut file) = (String::new(), Vec::new(), Vec::new());
     let mut blobs = Blobs::new(root);
+    let mut merge = CombinedDiff::default();
     // A line over the size cap is cut there: its file is over the cap too and is reported below.
     lines(root, &args, MAX_FILE_BYTES + 2, |line| {
         // Added lines start with "+", so only git itself writes "commit " or "diff --git " here.
+        let plain = merge.translate(line);
+        let line = plain.as_deref().unwrap_or(line);
         let new_commit = line.starts_with(b"commit ");
         if new_commit || line.starts_with(b"diff --git ") {
             sources.extend(added_source(&mut blobs, &commit, &file, &keep));
@@ -450,6 +453,69 @@ fn added_source(
         }
     };
     scan::from_bytes(path, &bytes, Some(ranges))
+}
+
+/// Rewrites the combined diff that git shows for a merge as a plain one, line by line. A combined
+/// line has one column per parent; `+` in all of them is a line that no parent has.
+#[derive(Default)]
+struct CombinedDiff {
+    /// Parents of the merge whose file is being read; 0 outside a combined diff.
+    parents: usize,
+    /// The number of the next line of the merged file, inside a hunk.
+    next: Option<usize>,
+    /// `diff --cc PATH` as a `+++ b/PATH` line, for a binary file, which has no `+++` line.
+    header: Vec<u8>,
+}
+
+impl CombinedDiff {
+    /// `line` as a plain diff has it, or `None` to take it as it is.
+    fn translate(&mut self, line: &[u8]) -> Option<Vec<u8>> {
+        if let Some(path) = line.strip_prefix(b"diff --cc ") {
+            self.parents = 2;
+            self.next = None;
+            // A quoted path holds its quotes: "a\"b" becomes "b/a\"b".
+            self.header = match path.strip_prefix(b"\"") {
+                Some(quoted) => [b"+++ \"b/", quoted].concat(),
+                None => [b"+++ b/", path].concat(),
+            };
+            return Some(b"diff --git \n".to_vec());
+        }
+        if self.parents == 0 {
+            return None;
+        }
+        if line.starts_with(b"commit ") || line.starts_with(b"diff --git ") {
+            *self = Self::default();
+            return None;
+        }
+        if let Some(hunk) = line.strip_prefix(b"@@@") {
+            let more = hunk.iter().take_while(|&&b| b == b'@').count();
+            self.parents = 2 + more;
+            let start = String::from_utf8_lossy(hunk);
+            let start = start.split_whitespace().find_map(|w| w.strip_prefix('+'));
+            let start = start.and_then(|s| s.split(',').next()?.parse().ok());
+            self.next = Some(start.unwrap_or(usize::MAX));
+            return Some(Vec::new());
+        }
+        let Some(next) = &mut self.next else {
+            // The attributes or the content say binary, and `--text` does not reach combined diffs:
+            // a NUL makes `added_source` read the blob, and the range covers all of it.
+            if line.starts_with(b"Binary files ") {
+                let all = format!("@@ -0,0 +1,{MAX_FILE_BYTES} @@\n+\0\n");
+                return Some([&self.header, all.as_bytes()].concat());
+            }
+            return None;
+        };
+        let (marks, content) = line.split_at(self.parents.min(line.len()));
+        if marks.contains(&b'-') || marks.starts_with(b"\\") {
+            return Some(Vec::new()); // not in the merged file
+        }
+        let number = *next;
+        *next = next.saturating_add(1);
+        if marks.iter().any(|&m| m != b'+') {
+            return Some(Vec::new()); // a branch had it, and its own commit was scanned
+        }
+        Some([format!("@@ -0,0 +{number} @@\n+").as_bytes(), content].concat())
+    }
 }
 
 /// One file of a diff: where it is, which blob holds its new content, and the lines added.
@@ -584,6 +650,45 @@ mod tests {
     /// For diffs that never need a blob: git is not started.
     fn none() -> Blobs<'static> {
         Blobs::new(Path::new("."))
+    }
+
+    #[test]
+    fn a_combined_diff_keeps_only_the_lines_no_parent_has() {
+        let plain = |diff: &str| {
+            let mut merge = CombinedDiff::default();
+            let lines = diff.split_inclusive('\n');
+            let out: Vec<Vec<u8>> = lines
+                .map(|l| merge.translate(l.as_bytes()).unwrap_or_else(|| l.into()))
+                .collect();
+            String::from_utf8(out.concat()).unwrap()
+        };
+        let hunk = "@@@ -2,1 -2,1 +2,4 @@@ def f():\n--gone\n++new\n +ours\n+ theirs\n -old\n\
+                    ++@@@ -1 -1 +9 @@@\n\\ No newline at end of file\n";
+        let out = plain(&format!(
+            "commit c\n\ndiff --cc a b.py\nindex 1,2..3\n--- a/a b.py\n+++ b/a b.py\t\n{hunk}commit d\n+x\n"
+        ));
+        let files = changed_files(&out);
+        assert_eq!(files.len(), 1, "{out}");
+        assert_eq!(
+            (files[0].path.as_str(), files[0].blob.as_str()),
+            ("a b.py", "3")
+        );
+        assert_eq!(files[0].added, [(2, 2), (5, 5)], "{out}");
+        assert!(out.contains("\n+new\n") && out.contains("\n+@@@ -1 -1 +9 @@@\n"));
+        assert!(out.ends_with("commit d\n+x\n"), "{out}");
+        // Three parents: three columns.
+        let out = plain("diff --cc a.py\n+++ b/a.py\n@@@@ -1 -1 -1 +1,2 @@@@\n+++x\n++ y\n");
+        assert_eq!(changed_files(&out)[0].added, [(1, 1)], "{out}");
+        // Binary: no `+++` line, so the path comes from the first one, and the blob is read.
+        for (name, path) in [("a.py", "a.py"), ("\"q\\\".py\"", "q\".py")] {
+            let out = plain(&format!(
+                "diff --cc {name}\nindex 1,2..3\nBinary files differ\n"
+            ));
+            let files = changed_files(&out);
+            assert_eq!(files[0].path, path, "{out}");
+            assert_eq!(files[0].added, [(1, MAX_FILE_BYTES)]);
+            assert!(out.contains('\0'));
+        }
     }
 
     #[test]

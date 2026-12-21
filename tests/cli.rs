@@ -1001,6 +1001,57 @@ fn history_finds_a_secret_removed_later_and_a_range_limits_it() {
 
 /// A range's history scan reads the config from its base, as --diff does: the commits under
 /// review cannot turn off the rules that scan them.
+/// A line that only a merge commit added is in no parent's diff. What a branch added is reported
+/// for the branch's own commit, once.
+#[test]
+fn history_finds_lines_that_only_a_merge_added() {
+    let dir = repo("history-merge");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("both.py", "a = 1\nb = 2\nc = 3\n");
+    write("data.txt", "x\n");
+    write(".gitattributes", "hidden.py binary\n");
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    git(&dir, &["checkout", "-q", "-b", "topic"]);
+    write("both.py", "a = 1\nb = eval(topic)\nc = 3\n");
+    git(&dir, &["commit", "-qam", "topic"]);
+    let topic = git_out(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-q", "-"]);
+    write("data.txt", "y\n");
+    git(&dir, &["commit", "-qam", "ours"]);
+    git(&dir, &["merge", "-q", "--no-commit", "topic"]);
+    write(
+        "both.py",
+        "a = 1\nb = eval(topic)\nnew = eval(merge)\nc = 3\n",
+    );
+    write("evil.py", "x = 1\neval(merge)\n");
+    write("hidden.py", "eval(merge)\n");
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "merge"]);
+    let merge = git_out(&dir, &["rev-parse", "HEAD"]);
+
+    let hit = |commit: &str, file: &str, line| {
+        (
+            "INJ-005".to_string(),
+            file.to_string(),
+            line,
+            commit.to_string(),
+        )
+    };
+    let out = dewtrap(&dir, &["scan", "--history=base..HEAD", "--format", "json"]);
+    let mut got = found(&out);
+    got.sort();
+    let mut want = vec![
+        hit(&topic, "both.py", 2),
+        hit(&merge, "both.py", 3),
+        hit(&merge, "evil.py", 2),
+        hit(&merge, "hidden.py", 1),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+}
+
 #[test]
 fn history_range_uses_the_config_from_the_base() {
     let dir = repo("history-config");
