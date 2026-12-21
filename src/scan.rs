@@ -126,7 +126,21 @@ impl Engine {
     pub fn scan_all(&self, sources: &[Source]) -> Vec<Finding> {
         let mut findings: Vec<Finding> =
             sources.par_iter().flat_map_iter(|s| self.scan(s)).collect();
-        findings.sort_by(|a, b| (&a.file, a.line, a.rule_id).cmp(&(&b.file, b.line, b.rule_id)));
+        sort(&mut findings);
+        findings
+    }
+
+    /// Like [`Engine::scan_all`] for files that `load` reads (`None`: skipped), each one read,
+    /// scanned and dropped by the same thread. Reading all of them first held the whole tree in
+    /// memory.
+    pub fn scan_loaded<T: Sync>(
+        &self,
+        files: &[T],
+        load: impl Fn(&T) -> Option<Source> + Sync,
+    ) -> Vec<Finding> {
+        let scan = |f| load(f).map(|s| self.scan(&s)).unwrap_or_default();
+        let mut findings: Vec<Finding> = files.par_iter().flat_map_iter(scan).collect();
+        sort(&mut findings);
         findings
     }
 
@@ -474,6 +488,11 @@ fn span(rule: &Rule, line: &str, start: usize, end: usize) -> Option<(usize, usi
     (first < SNIPPET_CHARS).then(|| (first, len.min(SNIPPET_CHARS - first)))
 }
 
+/// The order of every report: by file, line and rule.
+pub fn sort(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| (&a.file, a.line, a.rule_id).cmp(&(&b.file, b.line, b.rule_id)));
+}
+
 /// Longest snippet kept, in chars.
 const SNIPPET_CHARS: usize = 160;
 
@@ -556,6 +575,39 @@ pub fn load(path: &std::path::Path, display: String) -> Option<Source> {
         return None;
     }
     from_bytes(display, &bytes, None)
+}
+
+/// A settings file of the scanned repo (config, ignore file): its bytes, if it is a regular file of
+/// at most [`MAX_FILE_BYTES`]. `.dewtrap.toml` can be a link to `/dev/zero`, which has no end.
+///
+/// # Errors
+///
+/// The file is missing, unreadable, too large or not a regular file.
+pub fn read_settings(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    check_settings(path)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The check behind [`read_settings`], for a file that other code reads.
+///
+/// # Errors
+///
+/// The file is missing, or (as `ErrorKind::Other`) too large or not a regular file.
+pub fn check_settings(path: &std::path::Path) -> std::io::Result<()> {
+    let meta = path.metadata()?;
+    // A directory fails when it is read, at once.
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    if meta.len() > MAX_FILE_BYTES as u64 {
+        return Err(std::io::Error::other("larger than 1 MiB"));
+    }
+    Ok(())
 }
 
 /// Says on stderr that a file was left out, so a skipped file never reads as a clean one.

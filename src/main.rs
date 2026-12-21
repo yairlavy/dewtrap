@@ -11,6 +11,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 const IGNORE_FILE: &str = ".dewtrapignore";
 
@@ -278,13 +279,18 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
         };
-        let sources = git::sources(&root, &target, |p| {
+        let keep = |p: &str| {
             !ignore.ignored(p)
                 && !config
                     .as_ref()
                     .is_some_and(|c| c.excluded(&root.join(p), false))
+        };
+        let mut findings = Vec::new();
+        git::sources(&root, &target, keep, |sources| {
+            findings.extend(engine.scan_all(sources));
         })?;
-        (engine.scan_all(&sources), config)
+        scan::sort(&mut findings); // a chunk of files at a time is sorted, not the whole
+        (findings, config)
     } else {
         // A mistyped path would otherwise scan nothing and report a clean result.
         for p in &args.paths {
@@ -292,7 +298,8 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         }
         let start = args.paths.first().map_or(Path::new("."), PathBuf::as_path);
         let config = load_config(args, start)?;
-        (engine.scan_all(&walk(&args.paths, config.clone())), config)
+        let files = walk(&args.paths, config.clone())?;
+        (engine.scan_loaded(&files, |p| load(p)), config)
     };
     let warnings = config.as_ref().map(Config::warnings).unwrap_or_default();
     if let Some(c) = &config {
@@ -548,7 +555,7 @@ impl<'a> Ignores<'a> {
         } else {
             format!("{dir}/{IGNORE_FILE}")
         };
-        let on_disk = std::fs::read(self.root.join(&name)).ok();
+        let on_disk = scan::read_settings(&self.root.join(&name)).ok();
         let bytes = match &self.base {
             None => on_disk,
             Some((base, fork, files)) => {
@@ -606,8 +613,12 @@ impl<'a> Ignores<'a> {
 
 /// Walks paths honoring .gitignore, .dewtrapignore and the config's excludes. Hidden files are
 /// scanned (.github, .cursor rules), `.git` is not, and symlinks are never followed.
-fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
-    use rayon::prelude::*;
+///
+/// # Errors
+///
+/// An ignore file is not a regular file or is over the size cap. Reading it anyway never ends when
+/// it is a link to `/dev/zero`; leaving it out would scan what the user excluded.
+fn walk(paths: &[PathBuf], config: Option<Config>) -> Result<Vec<PathBuf>> {
     let default = [PathBuf::from(".")];
     let paths = if paths.is_empty() {
         &default[..]
@@ -621,6 +632,24 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
         .iter()
         .filter_map(|p| Some((p.clone(), p.canonicalize().ok()?)))
         .collect();
+    let bad_ignore: Arc<Mutex<Option<anyhow::Error>>> = Arc::default();
+    let check = |dir: &Path| -> Result<()> {
+        for name in [".gitignore", IGNORE_FILE, ".git/info/exclude"] {
+            let path = dir.join(name);
+            match scan::check_settings(&path) {
+                // Missing or in a directory we cannot enter: the walker reports or skips those.
+                Err(e) if e.kind() == std::io::ErrorKind::Other => {
+                    return Err(e).with_context(|| format!("cannot read ignore file {path:?}"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    };
+    // The walker reads the ignore files of every directory above the paths as well.
+    for dir in roots.iter().flat_map(|(_, real)| real.ancestors()) {
+        check(dir)?;
+    }
     let excluded = move |e: &ignore::DirEntry| {
         let is_dir = e.file_type().is_some_and(|t| t.is_dir());
         config.as_ref().is_some_and(|c| {
@@ -630,7 +659,7 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
                 .is_some_and(|real| c.excluded(&real, is_dir))
         })
     };
-    let excluded = std::sync::Arc::new(excluded);
+    let excluded = Arc::new(excluded);
     let given_file_excluded = excluded.clone();
     let mut b = ignore::WalkBuilder::new(&paths[0]);
     for p in &paths[1..] {
@@ -639,37 +668,68 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
     b.hidden(false)
         .follow_links(false)
         .require_git(false)
-        .add_custom_ignore_filename(IGNORE_FILE)
-        .filter_entry(move |e| e.file_name() != ".git" && !excluded(e));
-    let files: Vec<PathBuf> = b
-        .build()
-        .filter_map(|e| {
-            e.map_err(|err| eprintln!("dewtrap: warning: not scanned: {:?}", err.to_string()))
-                .ok()
-        })
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        // The walker does not filter the paths it was given, so a file named on the command line
-        // (the pre-commit framework passes every changed file) is checked here, and named.
-        .filter(|e| {
-            let skip = e.depth() == 0 && given_file_excluded(e);
-            if skip {
-                scan::warn_not_scanned(&e.path().to_string_lossy(), "excluded by the config");
+        // `.ignore` is ripgrep's file: in a scanned repo it hid files without being documented, and
+        // only from a directory scan.
+        .ignore(false)
+        .add_custom_ignore_filename(IGNORE_FILE);
+    let failed = bad_ignore.clone();
+    b.filter_entry(move |e| {
+        if e.file_name() == ".git" || excluded(e) {
+            return false;
+        }
+        // Called before the walker enters a directory, so before it opens the files in question.
+        let mut failed = lock(&failed);
+        if failed.is_none() && e.file_type().is_some_and(|t| t.is_dir()) {
+            *failed = check(e.path()).err();
+        }
+        failed.is_none()
+    });
+    let files = Mutex::new(Vec::new());
+    // The parallel walker opens an ignore file only on entering its directory. The sequential one
+    // opens it in ignored directories too, before `filter_entry` can stop it.
+    b.build_parallel().run(|| {
+        Box::new(|e| {
+            match e {
+                Err(e) => eprintln!("dewtrap: warning: not scanned: {:?}", e.to_string()),
+                Ok(e) if e.file_type().is_some_and(|t| t.is_file()) => {
+                    // The walker does not filter the paths it was given, so a file named on the
+                    // command line (the pre-commit framework passes every changed file) is checked
+                    // here, and named.
+                    if e.depth() == 0 && given_file_excluded(&e) {
+                        scan::warn_not_scanned(
+                            &e.path().to_string_lossy(),
+                            "excluded by the config",
+                        );
+                    } else {
+                        lock(&files).push(e.into_path());
+                    }
+                }
+                Ok(_) => {}
             }
-            !skip
+            ignore::WalkState::Continue
         })
-        .map(ignore::DirEntry::into_path)
-        .collect();
-    files
-        .par_iter()
-        .filter_map(|p| {
-            let shown = p
-                .strip_prefix("./")
-                .unwrap_or(p)
-                .to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "/"); // on Unix a backslash is part of the name
-            scan::load(p, shown)
-        })
-        .collect()
+    });
+    if let Some(e) = lock(&bad_ignore).take() {
+        return Err(e);
+    }
+    let mut files = std::mem::take(&mut *lock(&files));
+    files.sort_unstable(); // so warnings come in the same order every time
+    Ok(files)
+}
+
+/// The value behind a mutex; a thread that panicked with it aborts the scan anyway.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Reads a file that [`walk`] found, under the name that findings show.
+fn load(path: &Path) -> Option<Source> {
+    let shown = path
+        .strip_prefix("./")
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/"); // on Unix a backslash is part of the name
+    scan::load(path, shown)
 }
 
 /// git gives the hook one line per pushed ref: `<local ref> <local sha> <remote ref> <remote sha>`.

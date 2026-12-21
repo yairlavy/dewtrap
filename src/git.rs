@@ -3,9 +3,9 @@
 use crate::report::printable;
 use crate::scan::{self, MAX_FILE_BYTES, Source};
 use anyhow::{Context, Result, bail};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 /// Which change to scan.
 pub enum Target {
@@ -95,31 +95,68 @@ fn lines(root: &Path, args: &[&str], cap: usize, mut each: impl FnMut(&[u8])) ->
     Ok(())
 }
 
-/// A blob's bytes (`git cat-file blob`: plumbing, raw bytes, never a textconv filter), or `None`
-/// when it is over the size cap. At most the cap plus one byte is read, whatever the blob's size.
-fn blob(root: &Path, spec: &str) -> Result<Option<Vec<u8>>> {
-    let args = ["cat-file", "blob", spec];
-    let mut child = command(root, &args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("cannot run git")?;
-    let mut bytes = Vec::new();
-    if let Some(out) = child.stdout.take() {
-        out.take(MAX_FILE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
+/// Reads blobs by object ID from one `git cat-file --batch` (plumbing: raw bytes, never a textconv
+/// filter), started on first use. A process per file made up nearly all the time of a large diff.
+struct Blobs<'a> {
+    root: &'a Path,
+    git: Option<(Child, BufReader<ChildStdout>)>,
+}
+
+impl<'a> Blobs<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self { root, git: None }
+    }
+
+    /// The blob's bytes, or `None` when it is over the size cap: the rest is then read and
+    /// dropped, never kept. `id` comes from git's own `index` line, so nothing in a file name can
+    /// change which object this is or add a second request.
+    ///
+    /// # Errors
+    ///
+    /// git cannot be run, or has no such object.
+    fn read(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
+        let (child, out) = match &mut self.git {
+            Some(git) => git,
+            none => {
+                let mut child = command(self.root, &["cat-file", "--batch"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .context("cannot run git")?;
+                let out = child.stdout.take().context("cannot read from git")?;
+                none.insert((child, BufReader::new(out)))
+            }
+        };
+        let request = child.stdin.as_mut().context("cannot write to git")?;
+        writeln!(request, "{id}").context("cannot write to git")?;
+        // "<id> blob <size>", or "<id> missing"
+        let mut reply = String::new();
+        out.read_line(&mut reply).context("cannot read from git")?;
+        let size = reply.trim_end().rsplit_once(" blob ").map(|(_, n)| n);
+        let Some(size) = size.and_then(|n| n.parse::<u64>().ok()) else {
+            bail!("git has no object {id}: a damaged repository, or a partial clone");
+        };
+        let mut bytes = Vec::new();
+        let mut body = out.take(size + 1); // git ends the blob with a newline
+        if size > MAX_FILE_BYTES as u64 {
+            std::io::copy(&mut body, &mut std::io::sink()).context("cannot read from git")?;
+            return Ok(None);
+        }
+        body.read_to_end(&mut bytes)
             .context("cannot read from git")?;
+        bytes.truncate(size as usize);
+        Ok(Some(bytes))
     }
-    if bytes.len() > MAX_FILE_BYTES {
-        let _ = child.kill(); // the rest of the blob is not needed
-        let _ = child.wait();
-        return Ok(None);
+}
+
+impl Drop for Blobs<'_> {
+    fn drop(&mut self) {
+        if let Some((mut child, _)) = self.git.take() {
+            drop(child.stdin.take()); // end of input: git exits
+            let _ = child.wait();
+        }
     }
-    let out = child.wait_with_output().context("cannot run git")?;
-    if !out.status.success() {
-        bail!("{}", failure(&args, out.status, &out.stderr));
-    }
-    Ok(Some(bytes))
 }
 
 fn failure(args: &[&str], status: std::process::ExitStatus, stderr: &[u8]) -> String {
@@ -244,14 +281,25 @@ const PINNED: &[&str] = &[
     // renamed from notes.txt to run.py, has no added lines otherwise and would never be scanned.
     // It also spares git the rename search.
     "--no-renames",
+    // The `index` line then names the exact blob to read.
+    "--full-index",
 ];
 
-/// Changed files with their added line ranges and the content that will be committed or pushed.
+/// Most file content handed to the scanner at once in a git mode.
+const CHUNK_BYTES: usize = 16 * MAX_FILE_BYTES;
+
+/// Changed files with their added line ranges and the content that will be committed or pushed,
+/// handed to `each` a chunk at a time, so memory does not grow with the size of the change.
 ///
 /// # Errors
 ///
 /// The ref looks like an option, or git cannot diff or read a changed file.
-pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Result<Vec<Source>> {
+pub fn sources(
+    root: &Path,
+    target: &Target,
+    keep: impl Fn(&str) -> bool,
+    mut each: impl FnMut(&[Source]),
+) -> Result<()> {
     let range;
     let mut args = vec!["diff"];
     args.extend(PINNED);
@@ -266,7 +314,7 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
     // a large added file would otherwise sit in memory whole.
     let mut diff = String::new();
     lines(root, &args, MAX_HEADER_LINE, |line| {
-        if [&b"diff --git "[..], b"+++ ", b"@@ "]
+        if [&b"diff --git "[..], b"index ", b"+++ ", b"@@ "]
             .iter()
             .any(|p| line.starts_with(p))
         {
@@ -278,25 +326,28 @@ pub fn sources(root: &Path, target: &Target, keep: impl Fn(&str) -> bool) -> Res
         Target::Staged => "cannot diff the staged changes".to_string(),
         Target::Since(base) => format!("cannot diff HEAD against {base}"),
     })?;
-    let mut out = Vec::new();
-    for (path, added) in parse_diff(&diff) {
-        if !keep(&path) {
+    let mut blobs = Blobs::new(root);
+    let (mut chunk, mut size) = (Vec::new(), 0);
+    for file in changed_files(&diff) {
+        if !keep(&file.path) {
             continue;
         }
-        let spec = match target {
-            // The stage is spelled out: `:1:x.py` alone would mean stage 1 of `x.py`.
-            Target::Staged => format!(":0:{path}"),
-            Target::Since(_) => format!("HEAD:{path}"),
-        };
-        let Some(bytes) = blob(root, &spec)
-            .with_context(|| format!("cannot read {} from git", printable(&spec)))?
+        let Some(bytes) = blobs
+            .read(&file.blob)
+            .with_context(|| format!("cannot read {} from git", printable(&file.path)))?
         else {
-            scan::warn_not_scanned(&path, "larger than 1 MiB");
+            scan::warn_not_scanned(&file.path, "larger than 1 MiB");
             continue;
         };
-        out.extend(scan::from_bytes(path, &bytes, Some(added)));
+        size += bytes.len();
+        chunk.extend(scan::from_bytes(file.path, &bytes, Some(file.added)));
+        if size > CHUNK_BYTES {
+            each(&chunk);
+            (chunk, size) = (Vec::new(), 0);
+        }
     }
-    Ok(out)
+    each(&chunk);
+    Ok(())
 }
 
 /// Most of one file's diff kept in memory in history mode: its added lines, plus slack for hunk
@@ -327,19 +378,24 @@ pub fn history(
         "--no-show-signature",
         "--root",
         "--no-notes",
-        // shortcut: merges show no diff, so lines only a merge's conflict resolution added are not
-        // scanned; parse `--cc` output if that matters.
-        "--diff-merges=off",
+        // For a merge, only what differs from every parent: lines that no branch had, written while
+        // merging. Without it a secret added in a merge commit was in no diff at all.
+        // `--cc` and not its newer name, `--diff-merges=dense-combined`, which needs git 2.31.
+        "--cc",
     ];
     args.extend(PINNED);
     args.extend([spec, "--"]);
     let (mut commit, mut sources, mut file) = (String::new(), Vec::new(), Vec::new());
+    let mut blobs = Blobs::new(root);
+    let mut merge = CombinedDiff::default();
     // A line over the size cap is cut there: its file is over the cap too and is reported below.
     lines(root, &args, MAX_FILE_BYTES + 2, |line| {
         // Added lines start with "+", so only git itself writes "commit " or "diff --git " here.
+        let plain = merge.translate(line);
+        let line = plain.as_deref().unwrap_or(line);
         let new_commit = line.starts_with(b"commit ");
         if new_commit || line.starts_with(b"diff --git ") {
-            sources.extend(added_source(root, &commit, &file, &keep));
+            sources.extend(added_source(&mut blobs, &commit, &file, &keep));
             file.clear();
         }
         if new_commit {
@@ -348,7 +404,7 @@ pub fn history(
             }
             commit = String::from_utf8_lossy(&line[7..]).trim().to_string();
         } else if file.len() <= MAX_PATCH
-            && [&b"diff --git "[..], b"@@ ", b"+"]
+            && [&b"diff --git "[..], b"index ", b"@@ ", b"+"]
                 .iter()
                 .any(|p| line.starts_with(p))
         {
@@ -357,7 +413,7 @@ pub fn history(
         }
     })
     .with_context(|| format!("cannot read the history of {spec}"))?;
-    sources.extend(added_source(root, &commit, &file, &keep));
+    sources.extend(added_source(&mut blobs, &commit, &file, &keep));
     if !commit.is_empty() {
         each(&commit, sources);
     }
@@ -366,16 +422,19 @@ pub fn history(
 
 /// One file's added lines from a `-U0` diff, rebuilt at their own line numbers (other lines left
 /// empty), so findings get real line numbers without reading the blob. If that text holds a NUL or
-/// looks binary, the blob decides as in diff mode: it may be UTF-16. That costs one `git cat-file`
-/// per binary file change in history.
+/// looks binary, the blob decides as in diff mode: it may be UTF-16.
 fn added_source(
-    root: &Path,
+    blobs: &mut Blobs<'_>,
     commit: &str,
     diff: &[u8],
     keep: &impl Fn(&str) -> bool,
 ) -> Option<Source> {
     let diff = String::from_utf8_lossy(diff);
-    let (path, ranges) = parse_diff(&diff).pop()?;
+    let ChangedFile {
+        path,
+        blob,
+        added: ranges,
+    } = changed_files(&diff).pop()?;
     if !keep(&path) {
         return None;
     }
@@ -407,37 +466,128 @@ fn added_source(
     {
         return Some(src);
     }
-    let Some(bytes) = blob(root, &format!("{commit}:{path}")).ok()? else {
-        scan::warn_not_scanned(&format!("{path} ({commit})"), "larger than 1 MiB");
-        return None;
+    let bytes = match blobs.read(&blob) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            scan::warn_not_scanned(&format!("{path} ({commit})"), "larger than 1 MiB");
+            return None;
+        }
+        Err(e) => {
+            scan::warn_not_scanned(&format!("{path} ({commit})"), &format!("{e:#}"));
+            return None;
+        }
     };
     scan::from_bytes(path, &bytes, Some(ranges))
 }
 
+/// Rewrites the combined diff that git shows for a merge as a plain one, line by line. A combined
+/// line has one column per parent; `+` in all of them is a line that no parent has.
+#[derive(Default)]
+struct CombinedDiff {
+    /// Parents of the merge whose file is being read; 0 outside a combined diff.
+    parents: usize,
+    /// The number of the next line of the merged file, inside a hunk.
+    next: Option<usize>,
+    /// `diff --cc PATH` as a `+++ b/PATH` line, for a binary file, which has no `+++` line.
+    header: Vec<u8>,
+}
+
+impl CombinedDiff {
+    /// `line` as a plain diff has it, or `None` to take it as it is.
+    fn translate(&mut self, line: &[u8]) -> Option<Vec<u8>> {
+        if let Some(path) = line.strip_prefix(b"diff --cc ") {
+            self.parents = 2;
+            self.next = None;
+            // A quoted path holds its quotes: "a\"b" becomes "b/a\"b".
+            self.header = match path.strip_prefix(b"\"") {
+                Some(quoted) => [b"+++ \"b/", quoted].concat(),
+                None => [b"+++ b/", path].concat(),
+            };
+            return Some(b"diff --git \n".to_vec());
+        }
+        if self.parents == 0 {
+            return None;
+        }
+        if line.starts_with(b"commit ") || line.starts_with(b"diff --git ") {
+            *self = Self::default();
+            return None;
+        }
+        if let Some(hunk) = line.strip_prefix(b"@@@") {
+            let more = hunk.iter().take_while(|&&b| b == b'@').count();
+            self.parents = 2 + more;
+            let start = String::from_utf8_lossy(hunk);
+            let start = start.split_whitespace().find_map(|w| w.strip_prefix('+'));
+            let start = start.and_then(|s| s.split(',').next()?.parse().ok());
+            self.next = Some(start.unwrap_or(usize::MAX));
+            return Some(Vec::new());
+        }
+        let Some(next) = &mut self.next else {
+            // The attributes or the content say binary, and `--text` does not reach combined diffs:
+            // a NUL makes `added_source` read the blob, and the range covers all of it.
+            if line.starts_with(b"Binary files ") {
+                let all = format!("@@ -0,0 +1,{MAX_FILE_BYTES} @@\n+\0\n");
+                return Some([&self.header, all.as_bytes()].concat());
+            }
+            return None;
+        };
+        let (marks, content) = line.split_at(self.parents.min(line.len()));
+        if marks.contains(&b'-') || marks.starts_with(b"\\") {
+            return Some(Vec::new()); // not in the merged file
+        }
+        let number = *next;
+        *next = next.saturating_add(1);
+        if marks.iter().any(|&m| m != b'+') {
+            return Some(Vec::new()); // a branch had it, and its own commit was scanned
+        }
+        Some([format!("@@ -0,0 +{number} @@\n+").as_bytes(), content].concat())
+    }
+}
+
+/// One file of a diff: where it is, which blob holds its new content, and the lines added.
+struct ChangedFile {
+    path: String,
+    blob: String,
+    added: Vec<(usize, usize)>,
+}
+
 /// Parses `git diff -U0` into (path, added line ranges). Files with only deletions get no entry.
-///
-/// shortcut: paths that are not valid UTF-8 are skipped, carry raw bytes through `Source` if users hit it.
+/// A path that is not valid UTF-8 comes back lossily; the blob ID, not the path, finds its content.
 pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
-    let mut files: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
+    let files = changed_files(diff).into_iter();
+    files.map(|f| (f.path, f.added)).collect()
+}
+
+fn changed_files(diff: &str) -> Vec<ChangedFile> {
+    let mut files: Vec<ChangedFile> = Vec::new();
+    let mut blob = "";
     // Only a `+++` between `diff --git` and the first hunk is a header: an added line `++ b/x`
     // also prints as `+++ b/x` and must not start a new file.
     let mut header = false;
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
             header = true;
+            blob = "";
+        } else if header && let Some(ids) = line.strip_prefix("index ") {
+            // "<old>..<new> <mode>"
+            let new = ids.split_once("..").map_or("", |(_, new)| new);
+            blob = new.split(' ').next().unwrap_or_default();
         } else if header && let Some(name) = line.strip_prefix("+++ ") {
             // git appends a tab to names that contain a space.
             let name = unquote(name.strip_suffix('\t').unwrap_or(name));
             let path = name.as_deref().and_then(|n| n.strip_prefix("b/"));
-            // /dev/null or a non-UTF-8 name: an empty path, its hunks are dropped below.
-            files.push((path.unwrap_or_default().to_string(), Vec::new()));
+            // /dev/null: an empty path, its hunks are dropped below.
+            files.push(ChangedFile {
+                path: path.unwrap_or_default().to_string(),
+                blob: blob.to_string(),
+                added: Vec::new(),
+            });
         } else if let Some(hunk) = line.strip_prefix("@@ ") {
             header = false;
             if let Some(plus) = hunk
                 .split_whitespace()
                 .nth(1)
                 .and_then(|p| p.strip_prefix('+'))
-                && let Some((_, ranges)) = files.last_mut()
+                && let Some(file) = files.last_mut()
             {
                 let (start, count) = plus.split_once(',').unwrap_or((plus, "1"));
                 if let (Ok(start), Ok(count)) = (start.parse::<usize>(), count.parse::<usize>())
@@ -445,17 +595,17 @@ pub fn parse_diff(diff: &str) -> Vec<(String, Vec<(usize, usize)>)> {
                     // Hostile or corrupt hunk numbers must not overflow (found by fuzzing).
                     && let Some(end) = start.checked_add(count - 1)
                 {
-                    ranges.push((start, end));
+                    file.added.push((start, end));
                 }
             }
         }
     }
-    files.retain(|(p, r)| !p.is_empty() && !r.is_empty());
+    files.retain(|f| !f.path.is_empty() && !f.added.is_empty());
     files
 }
 
-/// Undoes git's C-style quoting of a path (`"b/a\"b.py"`, `"b/\303\251.py"`). `None` if the
-/// result is not UTF-8. Unquoted input comes back as is.
+/// Undoes git's C-style quoting of a path (`"b/a\"b.py"`, `"b/\303\251.py"`), lossily if the
+/// result is not UTF-8. `None` if the quoting is broken. Unquoted input comes back as is.
 fn unquote(s: &str) -> Option<String> {
     let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
         return Some(s.to_string());
@@ -480,7 +630,7 @@ fn unquote(s: &str) -> Option<String> {
             c => c, // \" and \\
         });
     }
-    String::from_utf8(out).ok()
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 #[cfg(test)]
@@ -507,6 +657,7 @@ mod tests {
             vec![
                 ("a b.py".to_string(), vec![(1, 2), (5, 5)]),
                 ("q\"\n\u{e9}.py".to_string(), vec![(1, 1)]),
+                ("bad\u{fffd}.py".to_string(), vec![(1, 1)]),
             ]
         );
     }
@@ -521,20 +672,64 @@ mod tests {
         );
     }
 
+    /// For diffs that never need a blob: git is not started.
+    fn none() -> Blobs<'static> {
+        Blobs::new(Path::new("."))
+    }
+
+    #[test]
+    fn a_combined_diff_keeps_only_the_lines_no_parent_has() {
+        let plain = |diff: &str| {
+            let mut merge = CombinedDiff::default();
+            let lines = diff.split_inclusive('\n');
+            let out: Vec<Vec<u8>> = lines
+                .map(|l| merge.translate(l.as_bytes()).unwrap_or_else(|| l.into()))
+                .collect();
+            String::from_utf8(out.concat()).unwrap()
+        };
+        let hunk = "@@@ -2,1 -2,1 +2,4 @@@ def f():\n--gone\n++new\n +ours\n+ theirs\n -old\n\
+                    ++@@@ -1 -1 +9 @@@\n\\ No newline at end of file\n";
+        let out = plain(&format!(
+            "commit c\n\ndiff --cc a b.py\nindex 1,2..3\n--- a/a b.py\n+++ b/a b.py\t\n{hunk}commit d\n+x\n"
+        ));
+        let files = changed_files(&out);
+        assert_eq!(files.len(), 1, "{out}");
+        assert_eq!(
+            (files[0].path.as_str(), files[0].blob.as_str()),
+            ("a b.py", "3")
+        );
+        assert_eq!(files[0].added, [(2, 2), (5, 5)], "{out}");
+        assert!(out.contains("\n+new\n") && out.contains("\n+@@@ -1 -1 +9 @@@\n"));
+        assert!(out.ends_with("commit d\n+x\n"), "{out}");
+        // Three parents: three columns.
+        let out = plain("diff --cc a.py\n+++ b/a.py\n@@@@ -1 -1 -1 +1,2 @@@@\n+++x\n++ y\n");
+        assert_eq!(changed_files(&out)[0].added, [(1, 1)], "{out}");
+        // Binary: no `+++` line, so the path comes from the first one, and the blob is read.
+        for (name, path) in [("a.py", "a.py"), ("\"q\\\".py\"", "q\".py")] {
+            let out = plain(&format!(
+                "diff --cc {name}\nindex 1,2..3\nBinary files differ\n"
+            ));
+            let files = changed_files(&out);
+            assert_eq!(files[0].path, path, "{out}");
+            assert_eq!(files[0].added, [(1, MAX_FILE_BYTES)]);
+            assert!(out.contains('\0'));
+        }
+    }
+
     #[test]
     fn history_rebuilds_added_lines_at_their_line_numbers() {
         let diff = b"diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -1,0 +2,2 @@\n+x\n+++ y\n@@ -9 +5 @@\n+z\r\n";
-        let src = added_source(&std::env::temp_dir(), "c", diff, &|_| true).unwrap();
+        let src = added_source(&mut none(), "c", diff, &|_| true).unwrap();
         assert_eq!(src.path, "a.py");
         assert_eq!(src.text, "\nx\n++ y\n\nz\n"); // line 4 empty, z on line 5
         assert_eq!(src.added, Some(vec![(2, 3), (5, 5)]));
-        assert!(added_source(&std::env::temp_dir(), "c", diff, &|_| false).is_none());
+        assert!(added_source(&mut none(), "c", diff, &|_| false).is_none());
         // A line number past the size cap means the file is over it: skipped, not padded.
         let far = format!(
             "diff --git a/a b/a\n+++ b/a\n@@ -0,0 +{} @@\n+x\n",
             MAX_FILE_BYTES + 1
         );
-        assert!(added_source(&std::env::temp_dir(), "c", far.as_bytes(), &|_| true).is_none());
+        assert!(added_source(&mut none(), "c", far.as_bytes(), &|_| true).is_none());
     }
 
     #[test]

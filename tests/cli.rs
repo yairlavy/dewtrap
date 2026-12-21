@@ -653,6 +653,36 @@ fn diff_mode_uses_the_config_from_the_base() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
 }
 
+/// `--config` takes what the user names, a pipe included; only a config that dewtrap finds in the
+/// repository has to be a regular file.
+#[cfg(unix)]
+#[test]
+fn a_config_given_by_the_user_can_be_a_pipe() {
+    let dir = repo("config-pipe");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    let bin = env!("CARGO_BIN_EXE_dewtrap");
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "printf '[severity]\\nINJ = \"P3\"\\n' | '{bin}' scan a.py --config /dev/stdin"
+        ))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("P3 INJ-005"));
+}
+
+/// ripgrep's `.ignore` is not one of dewtrap's files: it hid findings from a directory scan only.
+#[test]
+fn a_ripgrep_ignore_file_hides_nothing() {
+    let dir = repo("rg-ignore");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    std::fs::write(dir.join(".ignore"), "*.py\n").unwrap();
+    let out = dewtrap(&dir, &["scan", "."]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
 /// A `.dewtrapignore` in a sub-directory counts in every mode, as it does in a directory scan:
 /// the git modes read only the root's, so the same content was clean in one mode and not in
 /// another. With a base, the nested file comes from the base like the root's.
@@ -1274,6 +1304,57 @@ fn history_finds_a_secret_removed_later_and_a_range_limits_it() {
         let args = [&["scan", "--history"][..], other].concat();
         assert_eq!(dewtrap(&dir, &args).status.code(), Some(2), "{other:?}");
     }
+}
+
+/// A line that only a merge commit added is in no parent's diff. What a branch added is reported
+/// for the branch's own commit, once.
+#[test]
+fn history_finds_lines_that_only_a_merge_added() {
+    let dir = repo("history-merge");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("both.py", "a = 1\nb = 2\nc = 3\n");
+    write("data.txt", "x\n");
+    write(".gitattributes", "hidden.py binary\n");
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    git(&dir, &["checkout", "-q", "-b", "topic"]);
+    write("both.py", "a = 1\nb = eval(topic)\nc = 3\n");
+    git(&dir, &["commit", "-qam", "topic"]);
+    let topic = git_out(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-q", "-"]);
+    write("data.txt", "y\n");
+    git(&dir, &["commit", "-qam", "ours"]);
+    git(&dir, &["merge", "-q", "--no-commit", "topic"]);
+    write(
+        "both.py",
+        "a = 1\nb = eval(topic)\nnew = eval(merge)\nc = 3\n",
+    );
+    write("evil.py", "x = 1\neval(merge)\n");
+    write("hidden.py", "eval(merge)\n");
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "merge"]);
+    let merge = git_out(&dir, &["rev-parse", "HEAD"]);
+
+    let hit = |commit: &str, file: &str, line| {
+        (
+            "INJ-005".to_string(),
+            file.to_string(),
+            line,
+            commit.to_string(),
+        )
+    };
+    let out = dewtrap(&dir, &["scan", "--history=base..HEAD", "--format", "json"]);
+    let mut got = found(&out);
+    got.sort();
+    let mut want = vec![
+        hit(&topic, "both.py", 2),
+        hit(&merge, "both.py", 3),
+        hit(&merge, "evil.py", 2),
+        hit(&merge, "hidden.py", 1),
+    ];
+    want.sort();
+    assert_eq!(got, want);
 }
 
 /// A range's history scan reads the config from its base, as --diff does: the commits under
