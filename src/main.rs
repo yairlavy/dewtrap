@@ -624,6 +624,27 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
         .collect()
 }
 
+/// git gives the hook one line per pushed ref: `<local ref> <local sha> <remote ref> <remote sha>`.
+/// Scanning HEAD whatever was pushed let `git push origin other-branch` through unscanned.
+const PRE_PUSH: &str = r#"#!/bin/sh
+# installed by dewtrap
+base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/HEAD) || {
+  echo 'dewtrap: warning: pre-push: nothing scanned: no upstream branch and no origin/HEAD to compare with (git push -u sets one)' >&2
+  exit 0
+}
+status=0
+while read -r _ new _ old; do
+  case "$new" in *[!0]*) ;; *) continue ;; esac # a deleted branch: nothing is sent
+  if [ "$new" = "$(git rev-parse HEAD)" ]; then
+    dewtrap scan --diff "$base" </dev/null || status=$?
+  else # another branch or a tag: --diff compares HEAD only
+    git cat-file -e "$old^{commit}" 2>/dev/null || old=$base
+    dewtrap scan --history="$old..$new" </dev/null || status=$?
+  fi
+done
+exit "$status"
+"#;
+
 fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--git-path", "hooks"])
@@ -639,15 +660,7 @@ fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
         "#!/bin/sh\n# installed by dewtrap\nexec dewtrap scan --staged\n",
     )];
     if pre_push {
-        hooks.push((
-            "pre-push",
-            "#!/bin/sh\n# installed by dewtrap\n\
-             base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/HEAD) || {\n\
-             \x20 echo 'dewtrap: warning: pre-push: nothing scanned: no upstream branch and no origin/HEAD to compare with (git push -u sets one)' >&2\n\
-             \x20 exit 0\n\
-             }\n\
-             exec dewtrap scan --diff \"$base\"\n",
-        ));
+        hooks.push(("pre-push", PRE_PUSH));
     }
     for (name, body) in hooks {
         let path = dir.join(name);

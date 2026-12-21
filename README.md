@@ -98,7 +98,7 @@ Exit codes: `0` clean, `1` a finding at or above `--fail-on` (default `P1`, or `
 dewtrap hook install --pre-push
 ```
 
-This installs a `pre-commit` hook running `dewtrap scan --staged` and a `pre-push` hook running `dewtrap scan --diff @{push}`. On a branch with no upstream and no `origin/HEAD` the pre-push hook has nothing to compare with: it lets the push through and says so on stderr. The [pre-commit](https://pre-commit.com) framework works too:
+This installs a `pre-commit` hook running `dewtrap scan --staged` and a `pre-push` hook that scans what the push adds, for every branch or tag in it. On a branch with no upstream and no `origin/HEAD` the pre-push hook has nothing to compare with: it lets the push through and says so on stderr. The [pre-commit](https://pre-commit.com) framework works too:
 
 ```yaml
 repos:

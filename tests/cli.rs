@@ -198,16 +198,22 @@ fn pre_push_hook_says_when_it_has_nothing_to_compare_with() {
     );
     std::fs::remove_file(dir.join(".git/hooks/pre-commit")).unwrap(); // not under test here
     let hook = dir.join(".git/hooks/pre-push");
-    let run = || {
+    // One line per ref on stdin, as git runs it.
+    let push = |new: &str| {
         // The hook calls `dewtrap` by name: put this build first on PATH.
         let bin = Path::new(env!("CARGO_BIN_EXE_dewtrap")).parent().unwrap();
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let none = "0".repeat(40);
+        let refs = dir.join(".git/pushed-refs");
+        std::fs::write(&refs, format!("refs/heads/x {new} refs/heads/x {none}\n")).unwrap();
         Command::new(&hook)
             .current_dir(&dir)
             .env("PATH", path)
+            .stdin(std::fs::File::open(&refs).unwrap())
             .output()
             .unwrap()
     };
+    let run = || push(&git_out(&dir, &["rev-parse", "HEAD"]));
     let out = run();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{err}");
@@ -229,6 +235,20 @@ fn pre_push_hook_says_when_it_has_nothing_to_compare_with() {
         all.contains("b.py") && !all.contains("nothing scanned"),
         "{all}"
     );
+
+    // Another branch than the one checked out: what is pushed is scanned, not HEAD.
+    git(&dir, &["checkout", "-q", "-b", "other", "origin/HEAD"]);
+    std::fs::write(dir.join("c.py"), "eval(z)\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "other"]);
+    let other = git_out(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-q", "--detach", "origin/HEAD"]);
+    let out = push(&other);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{text} {out:?}");
+    assert!(text.contains("c.py") && !text.contains("b.py"), "{text}");
+    // Deleting a branch sends nothing.
+    assert_eq!(push(&"0".repeat(40)).status.code(), Some(0));
 }
 
 /// One scan can write several reports: CI wants the log, a Markdown summary and SARIF, and ran
