@@ -584,6 +584,31 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         ("pkg/src.py".into(), line.as_bytes().to_vec()),
         ("pkg/gen/out.py".into(), line.as_bytes().to_vec()), // ignored by pkg/.dewtrapignore
         ("no-newline.py".into(), line.trim_end().as_bytes().to_vec()),
+        (
+            "bare-cr.py".into(),
+            format!("# dewtrap:ignore\r{line}").into_bytes(),
+        ),
+        (
+            "line-separator.js".into(),
+            "db.query(\"SELECT * FROM t \u{2028} WHERE a=\" + name)\n".into(),
+        ),
+        (
+            // U+4E0A and U+4E22 are made of bytes that are ASCII, one of them a line feed or a quote.
+            "u16-chinese.js".into(),
+            [
+                &[0xff, 0xfe][..],
+                &utf16("// \u{4e0a}\ndb.query(\"SELECT \u{4e22} FROM t WHERE a=\" + name)\n"),
+            ]
+            .concat(),
+        ),
+        (
+            "zero-byte.sh".into(),
+            b"#!/bin/sh\ne\0val \"$cmd\"\n".to_vec(),
+        ),
+        (
+            "control.py".into(),
+            [&b"# "[..], &b"\x01".repeat(900), b"\n", line.as_bytes()].concat(),
+        ),
     ]);
     for (path, bytes) in &files {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
@@ -627,6 +652,11 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         "u16-no-bom.py",
         "pkg/src.py",
         "no-newline.py",
+        "bare-cr.py",
+        "line-separator.js",
+        "u16-chinese.js",
+        "zero-byte.sh",
+        "control.py",
     ] {
         let file = format!("\"file\":\"{odd}\"");
         assert!(
