@@ -383,6 +383,33 @@ pub fn fingerprint(rule_id: &str, path: &str, line: &str) -> String {
     format!("{h:016x}")
 }
 
+/// For each line, whether it holds a secret or is part of a private key: what must not be printed
+/// from a file. Asked of the lines themselves, since a finding can be suppressed, in the baseline or
+/// its rule disabled, and the lines of a key after the first have none.
+pub(crate) fn secret_lines(lines: &[&str]) -> Vec<bool> {
+    static PATTERNS: OnceLock<Vec<(&Rule, Regex)>> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        #[allow(clippy::expect_used, reason = "cannot fail: built-in patterns, tested")]
+        let compile = |r: &Rule| Regex::new(&ascii_boundaries(r.pattern)).expect("rules compile");
+        let secret = RULES.iter().filter(|r| r.is_secret());
+        secret.map(|r| (r, compile(r))).collect()
+    });
+    let mut in_key = false;
+    lines
+        .iter()
+        .map(|line| {
+            in_key |= line.contains("-----BEGIN ") && line.contains("PRIVATE KEY");
+            let hidden = in_key
+                || patterns.iter().any(|(rule, p)| {
+                    let real = |m: regex::Match<'_>| rule.validate.is_none_or(|v| v(m.as_str()));
+                    p.find_iter(line).any(real)
+                });
+            in_key &= !line.contains("-----END ");
+            hidden
+        })
+        .collect()
+}
+
 /// Reads a file for scanning; `None` for binary, oversized or unreadable files (the last two
 /// with a warning on stderr).
 pub fn load(path: &std::path::Path, display: String) -> Option<Source> {

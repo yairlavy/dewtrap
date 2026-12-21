@@ -9,7 +9,6 @@
 //! same permissions, which is then renamed over the original.
 
 use crate::report::{not_a_command, printable};
-use crate::rules::RULES;
 use crate::scan::{self, Finding, MAX_FILE_BYTES, Source};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
@@ -208,8 +207,6 @@ pub struct FileFix {
     fixed: Vec<u8>,
     /// 1-based numbers of the changed lines, ascending.
     lines: Vec<usize>,
-    /// Lines that hold a secret, which the diff must not print.
-    secrets: BTreeSet<usize>,
     /// Findings this rewrite fixes.
     pub count: usize,
 }
@@ -231,17 +228,9 @@ pub fn plan(findings: &[Finding], roots: &[PathBuf]) -> (Vec<FileFix>, Vec<Strin
     }
     let mut plans = Vec::new();
     let mut warnings = Vec::new();
-    let secret = |f: &Finding| RULES.iter().any(|r| r.id == f.rule_id && r.is_secret());
-    let mut secrets: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
-    for f in findings.iter().filter(|f| secret(f)) {
-        secrets.entry(&f.file).or_default().insert(f.line);
-    }
     for (file, found) in by_file {
         match plan_file(file, &found, raw, &real) {
-            Ok(Some(mut p)) => {
-                p.secrets = secrets.remove(file).unwrap_or_default();
-                plans.push(p);
-            }
+            Ok(Some(p)) => plans.push(p),
             Ok(None) => {}
             Err(why) => warnings.push(format!("cannot fix {}: {why}", printable(file))),
         }
@@ -367,7 +356,6 @@ fn plan_file(
         original: bytes,
         fixed,
         lines: edited.into_keys().collect(),
-        secrets: BTreeSet::new(),
         count,
     }))
 }
@@ -406,6 +394,7 @@ pub fn diff(plans: &[FileFix]) -> String {
         let (old, new) = (text(&p.original), text(&p.fixed));
         let old: Vec<&str> = old.lines().collect();
         let new: Vec<&str> = new.lines().collect();
+        let secret = scan::secret_lines(&old);
         let no_eol = !p.original.ends_with(b"\n");
         let name = printable(&p.file);
         let _ = writeln!(s, "--- a/{name}\n+++ b/{name}");
@@ -425,7 +414,7 @@ pub fn diff(plans: &[FileFix]) -> String {
                 } else {
                     ""
                 };
-                let show = |line: &str| match p.secrets.contains(&k) {
+                let show = |line: &str| match secret[k - 1] {
                     true => "(redacted: this line holds a secret)".to_string(),
                     false => not_a_command(printable(line)),
                 };
