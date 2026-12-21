@@ -312,7 +312,13 @@ fn endless_ignore_and_config_files_are_not_read() {
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         (out.status.code(), stderr)
     };
-    for name in [".gitignore", ".dewtrapignore", "sub/.dewtrapignore"] {
+    for name in [
+        ".gitignore",
+        ".dewtrapignore",
+        "sub/.dewtrapignore",
+        ".git/info/exclude",
+    ] {
+        let _ = std::fs::remove_file(dir.join(name)); // git's own template
         symlink("/dev/zero", dir.join(name)).unwrap();
         for args in ["scan .", "scan sub/a.py"] {
             let (code, stderr) = limited(args);
@@ -352,10 +358,7 @@ fn memory_does_not_grow_with_the_number_of_files() {
     let staged = peak_rss_kb(&dir, &["scan", "--staged"]);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     for (mode, kb) in [("tree", tree), ("staged", staged)] {
-        assert!(
-            kb < 64 << 10,
-            "{mode}: peak RSS {kb} kB for 60 MB of files"
-        );
+        assert!(kb < 64 << 10, "{mode}: peak RSS {kb} kB for 60 MB of files");
     }
 }
 

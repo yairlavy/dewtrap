@@ -518,7 +518,7 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Result<Vec<PathBuf>> {
         .collect();
     let bad_ignore: Arc<Mutex<Option<anyhow::Error>>> = Arc::default();
     let check = |dir: &Path| -> Result<()> {
-        for name in [".gitignore", IGNORE_FILE] {
+        for name in [".gitignore", IGNORE_FILE, ".git/info/exclude"] {
             let path = dir.join(name);
             match scan::check_settings(&path) {
                 // Missing or in a directory we cannot enter: the walker reports or skips those.

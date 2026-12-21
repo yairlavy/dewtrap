@@ -129,7 +129,13 @@ impl Config {
         {
             return Err(err("it is a symlink, which could point anywhere".into()));
         }
-        let bytes = crate::scan::read_settings(path).map_err(|e| err(e.to_string()))?;
+        // One the user names can be a pipe: `--config <(...)`, `--config /dev/stdin`.
+        let bytes = if discovered {
+            crate::scan::read_settings(path)
+        } else {
+            std::fs::read(path)
+        };
+        let bytes = bytes.map_err(|e| err(e.to_string()))?;
         let text = String::from_utf8(bytes).map_err(|_| err("not valid UTF-8".into()))?;
         let dir = path
             .parent()

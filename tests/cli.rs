@@ -464,6 +464,26 @@ fn diff_mode_uses_the_config_from_the_base() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
 }
 
+/// `--config` takes what the user names, a pipe included; only a config that dewtrap finds in the
+/// repository has to be a regular file.
+#[cfg(unix)]
+#[test]
+fn a_config_given_by_the_user_can_be_a_pipe() {
+    let dir = repo("config-pipe");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    let bin = env!("CARGO_BIN_EXE_dewtrap");
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "printf '[severity]\\nINJ = \"P3\"\\n' | '{bin}' scan a.py --config /dev/stdin"
+        ))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("P3 INJ-005"));
+}
+
 /// ripgrep's `.ignore` is not one of dewtrap's files: it hid findings from a directory scan only.
 #[test]
 fn a_ripgrep_ignore_file_hides_nothing() {
