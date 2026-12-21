@@ -157,24 +157,30 @@ fn checked_ref(base: &str) -> Result<&str> {
     Ok(base)
 }
 
-/// `path` as committed where HEAD forked from `base`, or `None` if it did not exist there.
+/// The commit where `tip` forked from `base`, or `base` itself when they share no history (an
+/// orphan branch such as `gh-pages`): what is under review never decides, only the base does.
 ///
 /// # Errors
 ///
-/// `base` looks like an option, or git cannot find a merge base with it.
-pub fn file_at_fork(root: &Path, base: &str, path: &str) -> Result<Option<Vec<u8>>> {
-    Ok(file_at(root, &fork(root, base)?, path))
+/// One of them looks like an option, or git does not know it.
+pub fn fork(root: &Path, base: &str, tip: &str) -> Result<String> {
+    let why = || format!("cannot find where {tip} forked from {base}");
+    let args = ["merge-base", checked_ref(base)?, checked_ref(tip)?];
+    let out = command(root, &args).output().context("cannot run git")?;
+    let fork = if out.status.code() == Some(1) && out.stderr.is_empty() {
+        let commit = format!("{base}^{{commit}}");
+        git(root, &["rev-parse", "--verify", &commit]).with_context(why)?
+    } else if out.status.success() {
+        out.stdout
+    } else {
+        return Err(anyhow::anyhow!(failure(&args, out.status, &out.stderr))).with_context(why);
+    };
+    Ok(String::from_utf8_lossy(&fork).trim().to_string())
 }
 
-/// The commit where HEAD forked from `base`.
-///
-/// # Errors
-///
-/// `base` looks like an option, or git cannot find a merge base with it.
-pub fn fork(root: &Path, base: &str) -> Result<String> {
-    let fork = git(root, &["merge-base", checked_ref(base)?, "HEAD"])
-        .with_context(|| format!("cannot find where HEAD forked from {base}"))?;
-    Ok(String::from_utf8_lossy(&fork).trim().to_string())
+/// Whether `commit`'s tree holds `path`.
+pub fn exists_at(root: &Path, commit: &str, path: &str) -> bool {
+    git(root, &["cat-file", "-e", &format!("{commit}:{path}")]).is_ok()
 }
 
 /// `path` as committed in `commit` (a SHA from [`fork`]), or `None` if it is not in that tree.

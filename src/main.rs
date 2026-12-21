@@ -206,14 +206,27 @@ fn load_config(args: &ScanArgs, start: &Path) -> Result<Option<Config>> {
     Ok(config)
 }
 
+/// The two ends of the change under review.
+#[derive(Clone, Copy)]
+struct Change<'a> {
+    /// The ref that the change will be merged into, as given.
+    base: &'a str,
+    /// The newest commit of the change: HEAD, or the right-hand side of a --history range.
+    tip: &'a str,
+}
+
 /// In --diff mode the config comes from where HEAD forked from `base`: the change under review
 /// must not be able to turn off the rules that review it. `--config` and `--no-config` still win.
-fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<Config>> {
+fn load_base_config(
+    args: &ScanArgs,
+    root: &Path,
+    Change { base, tip }: Change<'_>,
+) -> Result<Option<Config>> {
     if args.no_config || args.config.is_some() {
         return load_config(args, root);
     }
     let name = ".dewtrap.toml";
-    let at_base = git::file_at_fork(root, base, name)?;
+    let at_base = git::file_at(root, &git::fork(root, base, tip)?, name);
     if std::fs::read(root.join(name)).ok() != at_base {
         eprintln!(
             "dewtrap: warning: {name} differs from the base ({base}); using the base version"
@@ -239,11 +252,15 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         history(args, &engine, spec)?
     } else if args.staged || args.diff.is_some() {
         let root = git::root()?;
-        let config = match &args.diff {
-            Some(base) => load_base_config(args, &root, base)?,
+        let change = args
+            .diff
+            .as_deref()
+            .map(|base| Change { base, tip: "HEAD" });
+        let config = match change {
+            Some(change) => load_base_config(args, &root, change)?,
             None => load_config(args, &root)?,
         };
-        let ignore = Ignores::new(&root, args.diff.as_deref())?;
+        let ignore = Ignores::new(&root, change)?;
         let target = match &args.diff {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
@@ -286,12 +303,12 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         );
         return Ok(ExitCode::SUCCESS);
     }
-    let base = args
-        .diff
-        .as_deref()
-        .or(args.history.as_deref().and_then(base_of));
+    let change = match (&args.diff, &args.history) {
+        (Some(base), _) => Some(Change { base, tip: "HEAD" }),
+        (None, spec) => spec.as_deref().and_then(change_of),
+    };
     let known = match &args.baseline {
-        Some(path) => read_baseline(path, base)
+        Some(path) => read_baseline(path, change)
             .with_context(|| format!("cannot read baseline {}", path.display()))?,
         None => String::new(),
     };
@@ -371,19 +388,38 @@ fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(path, text)
 }
 
-/// The base of a `--history` range (`base..HEAD`), if it is one.
-fn base_of(spec: &str) -> Option<&str> {
-    let (base, _) = spec.split_once("..")?;
-    (!base.is_empty()).then_some(base)
+/// The change that a `--history` range (`base..tip`, `base...tip`, `base..`) names, if it is one.
+fn change_of(spec: &str) -> Option<Change<'_>> {
+    let (base, tip) = spec.split_once("..")?;
+    let tip = tip.strip_prefix('.').unwrap_or(tip);
+    let tip = if tip.is_empty() { "HEAD" } else { tip };
+    (!base.is_empty()).then_some(Change { base, tip })
 }
 
+/// Most of a baseline read from disk: three million fingerprints.
+const MAX_BASELINE_BYTES: u64 = 64 << 20;
+
 /// The fingerprints file. With a base (--diff, a --history range) a file that git tracks is read
-/// where HEAD forked from it, like the config and the ignore files: the change under review must
-/// not be able to add its own findings to the baseline.
-fn read_baseline(path: &Path, base: Option<&str>) -> Result<String> {
-    let on_disk = std::fs::read_to_string(path);
-    let Some(base) = base else {
-        return Ok(on_disk?);
+/// where the change forked from it, like the config and the ignore files: the change under review
+/// must not be able to add its own findings to the baseline.
+fn read_baseline(path: &Path, change: Option<Change<'_>>) -> Result<String> {
+    use std::io::Read;
+    // The file on disk can be a link to `/dev/zero`, in a change under review as well.
+    let on_disk = |cap: u64| -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path)?;
+        file.take(cap + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let whole = || {
+        let bytes = on_disk(MAX_BASELINE_BYTES)?;
+        if bytes.len() as u64 > MAX_BASELINE_BYTES {
+            bail!("larger than 64 MiB");
+        }
+        String::from_utf8(bytes).context("not valid UTF-8")
+    };
+    let Some(Change { base, tip }) = change else {
+        return whole();
     };
     let root = git::root()?;
     let parent = match path.parent() {
@@ -396,20 +432,24 @@ fn read_baseline(path: &Path, base: Option<&str>) -> Result<String> {
         Some(rel.to_str()?.replace(std::path::MAIN_SEPARATOR, "/"))
     });
     let Some(name) = inside else {
-        return Ok(on_disk?);
+        return whole();
     };
-    let at_base = git::file_at(&root, &git::fork(&root, base)?, &name);
-    if at_base.is_none() && git::file_at(&root, "HEAD", &name).is_none() {
-        return Ok(on_disk?); // not in git: made by the user or the CI job
+    let at_base = git::file_at(&root, &git::fork(&root, base, tip)?, &name);
+    if at_base.is_none()
+        && !["HEAD", tip]
+            .iter()
+            .any(|c| git::exists_at(&root, c, &name))
+    {
+        return whole(); // not in git: made by the user or the CI job
     }
-    let at_base = String::from_utf8_lossy(&at_base.unwrap_or_default()).into_owned();
-    if on_disk.ok().as_ref() != Some(&at_base) {
+    let at_base = at_base.unwrap_or_default();
+    if on_disk(at_base.len() as u64).ok().as_ref() != Some(&at_base) {
         eprintln!(
             "dewtrap: warning: baseline {} differs from the base ({base}); using the base version",
             report::printable(&name)
         );
     }
-    Ok(at_base)
+    Ok(String::from_utf8_lossy(&at_base).into_owned())
 }
 
 /// Findings on the lines each commit in `spec` added, newest commit first. For a range
@@ -417,12 +457,12 @@ fn read_baseline(path: &Path, base: Option<&str>) -> Result<String> {
 /// turn off the rules that scan them. A single rev uses the working tree's config, as --staged does.
 fn history(args: &ScanArgs, engine: &Engine, spec: &str) -> Result<(Vec<Finding>, Option<Config>)> {
     let root = git::root()?;
-    let base = base_of(spec);
-    let config = match base {
-        Some(base) => load_base_config(args, &root, base)?,
+    let change = change_of(spec);
+    let config = match change {
+        Some(change) => load_base_config(args, &root, change)?,
         None => load_config(args, &root)?,
     };
-    let ignore = Ignores::new(&root, base)?;
+    let ignore = Ignores::new(&root, change)?;
     let mut findings = Vec::new();
     // Each commit's sources are scanned at once and dropped, so only findings pile up.
     git::history(
@@ -478,10 +518,10 @@ impl<'a> Ignores<'a> {
     /// # Errors
     ///
     /// `base` looks like an option, or git cannot find where HEAD forked from it.
-    fn new(root: &'a Path, base: Option<&'a str>) -> Result<Self> {
-        let base = match base {
-            Some(base) => {
-                let fork = git::fork(root, base)?;
+    fn new(root: &'a Path, change: Option<Change<'a>>) -> Result<Self> {
+        let base = match change {
+            Some(Change { base, tip }) => {
+                let fork = git::fork(root, base, tip)?;
                 let files = git::files_named(root, &fork, IGNORE_FILE)?;
                 Some((base, fork, files))
             }
@@ -635,9 +675,9 @@ base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/H
 status=0
 while read -r _ new _ old; do
   case "$new" in *[!0]*) ;; *) continue ;; esac # a deleted branch: nothing is sent
-  if [ "$new" = "$(git rev-parse HEAD)" ]; then
+  if [ "$new" = "$(git rev-parse HEAD)" ] && git merge-base "$base" HEAD >/dev/null; then
     dewtrap scan --diff "$base" </dev/null || status=$?
-  else # another branch or a tag: --diff compares HEAD only
+  else # another branch, a tag or an orphan branch: --diff compares HEAD with what it forked from
     git cat-file -e "$old^{commit}" 2>/dev/null || old=$base
     dewtrap scan --history="$old..$new" </dev/null || status=$?
   fi

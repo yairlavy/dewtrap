@@ -155,6 +155,31 @@ fn diff_and_history_use_the_baseline_from_the_base() {
     }
     let out = dewtrap(&dir, &["scan", "a.py", "--baseline", "known.txt"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // A change can turn the file into a link to one that never ends.
+    #[cfg(target_os = "linux")]
+    {
+        let known = dir.join("known.txt");
+        std::fs::remove_file(&known).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", &known).unwrap();
+        for (args, code) in [
+            ("--diff=base --baseline known.txt", 1),
+            ("a.py --baseline known.txt", 2),
+        ] {
+            let bin = env!("CARGO_BIN_EXE_dewtrap");
+            let out = Command::new("sh")
+                .args([
+                    "-c",
+                    &format!("ulimit -v 4000000; exec '{bin}' scan {args}"),
+                ])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(code), "{args}: {stderr}");
+            assert!(!stderr.contains("memory"), "{args}: {stderr}");
+        }
+        git(&dir, &["checkout", "-q", "known.txt"]);
+    }
     // Once the baseline is in the base it counts.
     git(&dir, &["branch", "-f", "base"]);
     std::fs::write(dir.join("a.py"), "x = 1\neval(x)\n").unwrap();
@@ -249,6 +274,58 @@ fn pre_push_hook_says_when_it_has_nothing_to_compare_with() {
     assert!(text.contains("c.py") && !text.contains("b.py"), "{text}");
     // Deleting a branch sends nothing.
     assert_eq!(push(&"0".repeat(40)).status.code(), Some(0));
+
+    // A branch that shares no history with HEAD (gh-pages), checked out or not: scanned, not refused.
+    git(&dir, &["checkout", "-q", "--orphan", "pages"]);
+    git(&dir, &["rm", "-qrf", "."]);
+    std::fs::write(dir.join("index.html"), "ok\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "pages"]);
+    let clean = git_out(&dir, &["rev-parse", "HEAD"]);
+    std::fs::write(dir.join("p.py"), "eval(p)\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "pages 2"]);
+    let bad = git_out(&dir, &["rev-parse", "HEAD"]);
+    for checkout in [bad.as_str(), "origin/HEAD"] {
+        git(&dir, &["checkout", "-q", "--detach", checkout]);
+        let out = push(&clean);
+        assert_eq!(out.status.code(), Some(0), "{checkout}: {out:?}");
+        let out = push(&bad);
+        assert_eq!(out.status.code(), Some(1), "{checkout}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("p.py"));
+    }
+}
+
+/// The config of a range comes from where its own right-hand side forked, not from where HEAD did:
+/// HEAD can be elsewhere, or share no history with either end.
+#[test]
+fn a_history_range_is_judged_by_its_own_base_wherever_head_is() {
+    let dir = repo("range-elsewhere");
+    std::fs::write(dir.join("a.txt"), "main\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "main"]);
+    let main = git_out(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["checkout", "-q", "--orphan", "pages"]);
+    git(&dir, &["rm", "-qrf", "."]);
+    std::fs::write(dir.join(".dewtrap.toml"), "[severity]\nINJ = \"P3\"\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "pages"]);
+    git(&dir, &["branch", "pages-base"]);
+    std::fs::write(dir.join("b.py"), "eval(x)\n").unwrap();
+    std::fs::write(dir.join(".dewtrap.toml"), "[rules]\ndisable = [\"INJ\"]\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "more pages"]);
+    git(&dir, &["checkout", "-q", "--detach", &main]);
+    for range in ["pages-base..pages", "pages-base...pages"] {
+        let out = dewtrap(&dir, &["scan", &format!("--history={range}")]);
+        // P3 is the base's config; the change's own would hide the finding.
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("P3 INJ-005"), "{range}: {out:?}");
+        assert_eq!(out.status.code(), Some(0), "{range}: {out:?}");
+    }
+    // No common history at all: the base itself decides.
+    let out = dewtrap(&dir, &["scan", &format!("--history={main}..pages")]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
 }
 
 /// One scan can write several reports: CI wants the log, a Markdown summary and SARIF, and ran
@@ -1041,6 +1118,24 @@ fn fix_diff_shows_no_secret_and_starts_no_workflow_command() {
         !diff.lines().any(|l| l.trim_start().starts_with("::")),
         "{diff}"
     );
+    // Nor one that no finding names: suppressed, or its rule turned off, and the body of a private
+    // key, which no rule matches.
+    let hidden = format!(
+        "t = \"{token}\"  # dewtrap:ignore\nget(b, verify=False)\nkey = `{}\nMIIEowIBAAKCAQEAxk3J\n{}`\n",
+        concat!("-----BEGIN RSA ", "PRIVATE KEY-----"),
+        "-----END RSA PRIVATE KEY-----",
+    );
+    std::fs::write(dir.join("b.py"), hidden).unwrap();
+    for config in ["", "[rules]\ndisable = [\"SEC\"]\n"] {
+        std::fs::write(dir.join(".dewtrap.toml"), config).unwrap();
+        let out = dewtrap(&dir, &["scan", "--fix", "b.py"]);
+        let diff = String::from_utf8_lossy(&out.stdout);
+        assert!(diff.contains("+get(b, verify=True)"), "{diff}");
+        assert!(!diff.contains("a1B2c3D4"), "{diff}");
+        assert!(!diff.contains("MIIEow"), "{diff}");
+    }
+    std::fs::remove_file(dir.join(".dewtrap.toml")).unwrap();
+    std::fs::remove_file(dir.join("b.py")).unwrap();
     // What is written is the real line.
     dewtrap(&dir, &["scan", "--fix=apply"]);
     let fixed = std::fs::read_to_string(dir.join("a.py")).unwrap();

@@ -141,7 +141,7 @@ pub(crate) fn not_a_command(line: String) -> String {
 }
 
 /// Control characters (C0, DEL, C1), the Unicode line separators, and characters that show nothing
-/// or reorder what is shown: all of Unicode's Default_Ignorable_Code_Point (zero-width and bidi
+/// or reorder what is shown: all of Unicode's `Default_Ignorable_Code_Point` (zero-width, bidi
 /// characters, Hangul fillers, variation selectors, the tag block that spells out ASCII for a model),
 /// the interlinear marks and the blank Braille cell. Only U+FE0F may pass, which many emoji end with.
 /// [`printable`] and [`json_safe`] never let one through raw.
