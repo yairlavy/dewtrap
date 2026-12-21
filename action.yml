@@ -52,6 +52,9 @@ runs:
         set -eo pipefail
         root="$RUNNER_TEMP/dewtrap"
         export DEWTRAP_INSTALL_DIR="$root/bin"
+        # Not in the checkout: rustup's `cargo` obeys a rust-toolchain.toml there, and `path` in it
+        # names the toolchain to run, so a pull request could replace cargo with its own program.
+        mkdir -p "$root" && cd "$root"
         # No version asked for: the one this checkout of the Action declares. `latest` here would
         # install newer code than the commit the workflow pinned.
         own=false
