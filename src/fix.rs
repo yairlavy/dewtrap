@@ -8,7 +8,8 @@
 //! changed since it was read. The write goes to a new temporary file in the same directory, with the
 //! same permissions, which is then renamed over the original.
 
-use crate::report::printable;
+use crate::report::{not_a_command, printable};
+use crate::rules::RULES;
 use crate::scan::{self, Finding, MAX_FILE_BYTES, Source};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,6 +208,8 @@ pub struct FileFix {
     fixed: Vec<u8>,
     /// 1-based numbers of the changed lines, ascending.
     lines: Vec<usize>,
+    /// Lines that hold a secret, which the diff must not print.
+    secrets: BTreeSet<usize>,
     /// Findings this rewrite fixes.
     pub count: usize,
 }
@@ -228,9 +231,17 @@ pub fn plan(findings: &[Finding], roots: &[PathBuf]) -> (Vec<FileFix>, Vec<Strin
     }
     let mut plans = Vec::new();
     let mut warnings = Vec::new();
+    let secret = |f: &Finding| RULES.iter().any(|r| r.id == f.rule_id && r.is_secret());
+    let mut secrets: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for f in findings.iter().filter(|f| secret(f)) {
+        secrets.entry(&f.file).or_default().insert(f.line);
+    }
     for (file, found) in by_file {
         match plan_file(file, &found, raw, &real) {
-            Ok(Some(p)) => plans.push(p),
+            Ok(Some(mut p)) => {
+                p.secrets = secrets.remove(file).unwrap_or_default();
+                plans.push(p);
+            }
             Ok(None) => {}
             Err(why) => warnings.push(format!("cannot fix {}: {why}", printable(file))),
         }
@@ -356,6 +367,7 @@ fn plan_file(
         original: bytes,
         fixed,
         lines: edited.into_keys().collect(),
+        secrets: BTreeSet::new(),
         count,
     }))
 }
@@ -385,7 +397,8 @@ fn line_ranges(text: &str) -> Vec<(usize, usize)> {
 const CONTEXT: usize = 3;
 
 /// The planned fixes as a unified diff, for review. Repo text is escaped with
-/// [`printable`], and `\r` is not shown, so this is for reading; apply with `--fix=apply`.
+/// [`printable`], a line that holds a secret is not shown, nor is `\r`, so this is for reading;
+/// apply with `--fix=apply`.
 pub fn diff(plans: &[FileFix]) -> String {
     let mut s = String::new();
     for p in plans {
@@ -412,7 +425,11 @@ pub fn diff(plans: &[FileFix]) -> String {
                 } else {
                     ""
                 };
-                let (o, w) = (printable(old[k - 1]), printable(new[k - 1]));
+                let show = |line: &str| match p.secrets.contains(&k) {
+                    true => "(redacted: this line holds a secret)".to_string(),
+                    false => not_a_command(printable(line)),
+                };
+                let (o, w) = (show(old[k - 1]), show(new[k - 1]));
                 if p.lines[i..j].contains(&k) {
                     let _ = writeln!(s, "-{o}{eol}\n+{w}{eol}");
                 } else {

@@ -931,6 +931,35 @@ fn fix_previews_applies_and_leaves_suppressed_and_baselined_lines() {
     );
 }
 
+/// The diff that --fix prints ends up in CI logs: it shows no line that holds a secret, changed or
+/// not, and starts no workflow command.
+#[test]
+fn fix_diff_shows_no_secret_and_starts_no_workflow_command() {
+    let dir = repo("fix-secret");
+    let token = concat!("ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let text = format!(
+        "::stop-commands::x\nt = \"{token}\"\nget(a, verify=False, h=\"{token}\")\nget(b, verify=False)\n"
+    );
+    std::fs::write(dir.join("a.py"), &text).unwrap();
+    let out = dewtrap(&dir, &["scan", "--fix"]);
+    let diff = String::from_utf8_lossy(&out.stdout);
+    assert!(!diff.contains("a1B2c3D4"), "{diff}");
+    assert_eq!(
+        diff.matches("this line holds a secret").count(),
+        3,
+        "{diff}"
+    );
+    assert!(diff.contains("+get(b, verify=True)"), "{diff}");
+    assert!(
+        !diff.lines().any(|l| l.trim_start().starts_with("::")),
+        "{diff}"
+    );
+    // What is written is the real line.
+    dewtrap(&dir, &["scan", "--fix=apply"]);
+    let fixed = std::fs::read_to_string(dir.join("a.py")).unwrap();
+    assert_eq!(fixed, text.replace("False", "True"));
+}
+
 #[test]
 fn fix_refuses_git_modes() {
     let dir = repo("fix-modes");
