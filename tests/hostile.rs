@@ -297,6 +297,25 @@ fn peak_rss_kb(dir: &Path, args: &[&str]) -> u64 {
     peak_kb
 }
 
+/// The config and the baseline on disk are only compared with the base's copies; a change can turn
+/// both into links to a file that never ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn comparing_with_the_base_reads_no_more_than_the_base_has() {
+    let dir = repo("endless-compare");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    std::fs::write(dir.join("known.txt"), "0123456789abcdef\n").unwrap();
+    commit_all(&dir, "base");
+    git(&dir, &["branch", "base"]);
+    std::fs::remove_file(dir.join("known.txt")).unwrap();
+    for name in ["known.txt", ".dewtrap.toml"] {
+        std::os::unix::fs::symlink("/dev/zero", dir.join(name)).unwrap();
+    }
+    commit_all(&dir, "change");
+    let kb = peak_rss_kb(&dir, &["scan", "--diff", "base", "--baseline", "known.txt"]);
+    assert!(kb < 128 << 10, "peak RSS {kb} kB");
+}
+
 /// A large blob in a change (zeros compress to almost nothing in a pack) was read whole three
 /// times over: the `--text` diff, its lossy copy, and the blob. Now only headers and at most the
 /// size cap are read, in staged, diff and history modes.
@@ -320,25 +339,6 @@ fn a_large_blob_in_a_change_is_not_read_into_memory() {
     for (mode, kb) in [("staged", staged), ("diff", diff), ("history", history)] {
         assert!(kb < 128 << 10, "{mode}: peak RSS {kb} kB");
     }
-}
-
-/// The config and the baseline on disk are only compared with the base's copies; a change can turn
-/// both into links to a file that never ends.
-#[cfg(target_os = "linux")]
-#[test]
-fn comparing_with_the_base_reads_no_more_than_the_base_has() {
-    let dir = repo("endless-compare");
-    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
-    std::fs::write(dir.join("known.txt"), "0123456789abcdef\n").unwrap();
-    commit_all(&dir, "base");
-    git(&dir, &["branch", "base"]);
-    std::fs::remove_file(dir.join("known.txt")).unwrap();
-    for name in ["known.txt", ".dewtrap.toml"] {
-        std::os::unix::fs::symlink("/dev/zero", dir.join(name)).unwrap();
-    }
-    commit_all(&dir, "change");
-    let kb = peak_rss_kb(&dir, &["scan", "--diff", "base", "--baseline", "known.txt"]);
-    assert!(kb < 128 << 10, "peak RSS {kb} kB");
 }
 
 #[test]
