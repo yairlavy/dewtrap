@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use dewtrap::config::Config;
-use dewtrap::rules::{RULES, Severity};
+use dewtrap::rules::{RULES, Rule, Severity};
 use dewtrap::scan::{self, Engine, Finding, Source};
 use dewtrap::{fix, git, report};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -160,24 +160,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Scan(args) => scan_cmd(&args),
         Command::Rules => {
-            for r in RULES {
-                println!("{:<9} {:?}  {}", r.id, r.severity, r.message);
-            }
+            let line = |r: &Rule| format!("{:<9} {:?}  {}\n", r.id, r.severity, r.message);
+            to_stdout(&RULES.iter().map(line).collect::<String>())?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Explain { rule_id } => {
             let Some(r) = RULES.iter().find(|r| r.id.eq_ignore_ascii_case(&rule_id)) else {
                 bail!("cannot explain {rule_id}: no such rule; `dewtrap rules` lists them");
             };
-            println!(
-                "{} ({:?}) {}\n\nWhy: {}\nFix: {}",
-                r.id, r.severity, r.message, r.why, r.fix
-            );
-            println!(
-                "\nFlagged:\n  {}\nFine:\n  {}",
+            to_stdout(&format!(
+                "{} ({:?}) {}\n\nWhy: {}\nFix: {}\n\nFlagged:\n  {}\nFine:\n  {}\n",
+                r.id,
+                r.severity,
+                r.message,
+                r.why,
+                r.fix,
                 r.bad.join("\n  "),
                 r.good.join("\n  ")
-            );
+            ))?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Hook {
@@ -206,15 +206,41 @@ fn load_config(args: &ScanArgs, start: &Path) -> Result<Option<Config>> {
     Ok(config)
 }
 
+/// Whether the file at `path` is not what the base has (`None`: no such file). Reads at most one byte
+/// more than the base's copy: in a change under review it can be a link to `/dev/zero`.
+fn differs(path: &Path, at_base: Option<&[u8]>) -> bool {
+    use std::io::Read;
+    let cap = at_base.map_or(0, <[u8]>::len) as u64 + 1;
+    let read = |file: std::fs::File| {
+        let mut bytes = Vec::new();
+        file.take(cap).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    std::fs::File::open(path).ok().and_then(read).as_deref() != at_base
+}
+
+/// The two ends of the change under review.
+#[derive(Clone, Copy)]
+struct Change<'a> {
+    /// The ref that the change will be merged into, as given.
+    base: &'a str,
+    /// The newest commit of the change: HEAD, or the right-hand side of a --history range.
+    tip: &'a str,
+}
+
 /// In --diff mode the config comes from where HEAD forked from `base`: the change under review
 /// must not be able to turn off the rules that review it. `--config` and `--no-config` still win.
-fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<Config>> {
+fn load_base_config(
+    args: &ScanArgs,
+    root: &Path,
+    Change { base, tip }: Change<'_>,
+) -> Result<Option<Config>> {
     if args.no_config || args.config.is_some() {
         return load_config(args, root);
     }
     let name = ".dewtrap.toml";
-    let at_base = git::file_at_fork(root, base, name)?;
-    if std::fs::read(root.join(name)).ok() != at_base {
+    let at_base = git::file_at(root, &git::fork(root, base, tip)?, name);
+    if differs(&root.join(name), at_base.as_deref()) {
         eprintln!(
             "dewtrap: warning: {name} differs from the base ({base}); using the base version"
         );
@@ -239,11 +265,15 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         history(args, &engine, spec)?
     } else if args.staged || args.diff.is_some() {
         let root = git::root()?;
-        let config = match &args.diff {
-            Some(base) => load_base_config(args, &root, base)?,
+        let change = args
+            .diff
+            .as_deref()
+            .map(|base| Change { base, tip: "HEAD" });
+        let config = match change {
+            Some(change) => load_base_config(args, &root, change)?,
             None => load_config(args, &root)?,
         };
-        let ignore = Ignores::new(&root, args.diff.as_deref())?;
+        let ignore = Ignores::new(&root, change)?;
         let target = match &args.diff {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
@@ -277,7 +307,7 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         let mut fps: Vec<&str> = findings.iter().map(|f| f.fingerprint.as_str()).collect();
         fps.sort_unstable();
         fps.dedup();
-        std::fs::write(path, fps.join("\n") + "\n")
+        write_new(path, &(fps.join("\n") + "\n"))
             .with_context(|| format!("cannot write baseline {}", path.display()))?;
         eprintln!(
             "dewtrap: wrote {} fingerprints to {}",
@@ -286,8 +316,12 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         );
         return Ok(ExitCode::SUCCESS);
     }
+    let change = match (&args.diff, &args.history) {
+        (Some(base), _) => Some(Change { base, tip: "HEAD" }),
+        (None, spec) => spec.as_deref().and_then(change_of),
+    };
     let known = match &args.baseline {
-        Some(path) => std::fs::read_to_string(path)
+        Some(path) => read_baseline(path, change)
             .with_context(|| format!("cannot read baseline {}", path.display()))?,
         None => String::new(),
     };
@@ -323,18 +357,18 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         Format::Github => report::github(&findings),
     };
     for (format, path) in &args.report {
-        std::fs::write(path, render(*format, false))
+        write_new(path, &render(*format, false))
             .with_context(|| format!("cannot write report {}", path.display()))?;
     }
     let out =
         diff.unwrap_or_else(|| render(args.format, use_color(args.color, args.output.is_some())));
     match &args.output {
         Some(path) => {
-            std::fs::write(path, out)
+            write_new(path, &out)
                 .with_context(|| format!("cannot write report {}", path.display()))?;
             eprintln!("{}", report::summary(&findings));
         }
-        None => print!("{out}"),
+        None => to_stdout(&out)?,
     }
     Ok(if fails(&findings, fail_on) {
         ExitCode::from(1)
@@ -343,18 +377,100 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
     })
 }
 
+/// Prints to stdout. A reader that stops early (`| head`) is not an error: `print!` panicked there
+/// and turned the exit code into 101.
+fn to_stdout(text: &str) -> Result<()> {
+    use std::io::{ErrorKind, Write};
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e).context("cannot write to stdout"),
+        _ => Ok(()),
+    }
+}
+
+/// Writes a report or a baseline, but never through a symlink: the scanned repo can hold a
+/// `report.md` that points at `~/.ssh/authorized_keys`, and the report carries text it chose.
+/// `/dev/stdout` is a link too, and is the user's own.
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+    let link = path.symlink_metadata().is_ok_and(|m| m.is_symlink());
+    if link && !path.starts_with("/dev") {
+        return Err(std::io::Error::other(
+            "it is a symlink, which could point anywhere; delete it or name its target",
+        ));
+    }
+    std::fs::write(path, text)
+}
+
+/// The change that a `--history` range (`base..tip`, `base...tip`, `base..`) names, if it is one.
+fn change_of(spec: &str) -> Option<Change<'_>> {
+    let (base, tip) = spec.split_once("..")?;
+    let tip = tip.strip_prefix('.').unwrap_or(tip);
+    let tip = if tip.is_empty() { "HEAD" } else { tip };
+    (!base.is_empty()).then_some(Change { base, tip })
+}
+
+/// Most of a baseline read from disk: three million fingerprints.
+const MAX_BASELINE_BYTES: u64 = 64 << 20;
+
+/// The fingerprints file. With a base (--diff, a --history range) a file that git tracks is read
+/// where the change forked from it, like the config and the ignore files: the change under review
+/// must not be able to add its own findings to the baseline.
+fn read_baseline(path: &Path, change: Option<Change<'_>>) -> Result<String> {
+    use std::io::Read;
+    let whole = || {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path)?;
+        file.take(MAX_BASELINE_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BASELINE_BYTES {
+            bail!("larger than 64 MiB");
+        }
+        String::from_utf8(bytes).context("not valid UTF-8")
+    };
+    let Some(Change { base, tip }) = change else {
+        return whole();
+    };
+    let root = git::root()?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let inside = parent.canonicalize().ok().and_then(|dir| {
+        let rel = dir.strip_prefix(root.canonicalize().ok()?).ok()?;
+        let rel = rel.join(path.file_name()?);
+        Some(rel.to_str()?.replace(std::path::MAIN_SEPARATOR, "/"))
+    });
+    let Some(name) = inside else {
+        return whole();
+    };
+    let at_base = git::file_at(&root, &git::fork(&root, base, tip)?, &name);
+    if at_base.is_none()
+        && !["HEAD", tip]
+            .iter()
+            .any(|c| git::exists_at(&root, c, &name))
+    {
+        return whole(); // not in git: made by the user or the CI job
+    }
+    let at_base = at_base.unwrap_or_default();
+    if differs(path, Some(&at_base)) {
+        eprintln!(
+            "dewtrap: warning: baseline {} differs from the base ({base}); using the base version",
+            report::printable(&name)
+        );
+    }
+    Ok(String::from_utf8_lossy(&at_base).into_owned())
+}
+
 /// Findings on the lines each commit in `spec` added, newest commit first. For a range
 /// (`base..HEAD`) the config comes from the base, as in --diff: the commits under review must not
 /// turn off the rules that scan them. A single rev uses the working tree's config, as --staged does.
 fn history(args: &ScanArgs, engine: &Engine, spec: &str) -> Result<(Vec<Finding>, Option<Config>)> {
     let root = git::root()?;
-    let base = spec.split_once("..").map(|(base, _)| base);
-    let base = base.filter(|b| !b.is_empty());
-    let config = match base {
-        Some(base) => load_base_config(args, &root, base)?,
+    let change = change_of(spec);
+    let config = match change {
+        Some(change) => load_base_config(args, &root, change)?,
         None => load_config(args, &root)?,
     };
-    let ignore = Ignores::new(&root, base)?;
+    let ignore = Ignores::new(&root, change)?;
     let mut findings = Vec::new();
     // Each commit's sources are scanned at once and dropped, so only findings pile up.
     git::history(
@@ -410,10 +526,10 @@ impl<'a> Ignores<'a> {
     /// # Errors
     ///
     /// `base` looks like an option, or git cannot find where HEAD forked from it.
-    fn new(root: &'a Path, base: Option<&'a str>) -> Result<Self> {
-        let base = match base {
-            Some(base) => {
-                let fork = git::fork(root, base)?;
+    fn new(root: &'a Path, change: Option<Change<'a>>) -> Result<Self> {
+        let base = match change {
+            Some(Change { base, tip }) => {
+                let fork = git::fork(root, base, tip)?;
                 let files = git::files_named(root, &fork, IGNORE_FILE)?;
                 Some((base, fork, files))
             }
@@ -556,6 +672,27 @@ fn walk(paths: &[PathBuf], config: Option<Config>) -> Vec<Source> {
         .collect()
 }
 
+/// git gives the hook one line per pushed ref: `<local ref> <local sha> <remote ref> <remote sha>`.
+/// Scanning HEAD whatever was pushed let `git push origin other-branch` through unscanned.
+const PRE_PUSH: &str = r#"#!/bin/sh
+# installed by dewtrap
+base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/HEAD) || {
+  echo 'dewtrap: warning: pre-push: nothing scanned: no upstream branch and no origin/HEAD to compare with (git push -u sets one)' >&2
+  exit 0
+}
+status=0
+while read -r _ new _ old; do
+  case "$new" in *[!0]*) ;; *) continue ;; esac # a deleted branch: nothing is sent
+  if [ "$new" = "$(git rev-parse HEAD)" ] && git merge-base "$base" HEAD >/dev/null; then
+    dewtrap scan --diff "$base" </dev/null || status=$?
+  else # another branch, a tag or an orphan branch: --diff compares HEAD with what it forked from
+    git cat-file -e "$old^{commit}" 2>/dev/null || old=$base
+    dewtrap scan --history="$old..$new" </dev/null || status=$?
+  fi
+done
+exit "$status"
+"#;
+
 fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--git-path", "hooks"])
@@ -571,15 +708,7 @@ fn install_hooks(pre_push: bool, force: bool) -> Result<()> {
         "#!/bin/sh\n# installed by dewtrap\nexec dewtrap scan --staged\n",
     )];
     if pre_push {
-        hooks.push((
-            "pre-push",
-            "#!/bin/sh\n# installed by dewtrap\n\
-             base=$(git rev-parse --verify -q '@{push}' || git rev-parse --verify -q origin/HEAD) || {\n\
-             \x20 echo 'dewtrap: warning: pre-push: nothing scanned: no upstream branch and no origin/HEAD to compare with (git push -u sets one)' >&2\n\
-             \x20 exit 0\n\
-             }\n\
-             exec dewtrap scan --diff \"$base\"\n",
-        ));
+        hooks.push(("pre-push", PRE_PUSH));
     }
     for (name, body) in hooks {
         let path = dir.join(name);

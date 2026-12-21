@@ -8,7 +8,7 @@
 //! changed since it was read. The write goes to a new temporary file in the same directory, with the
 //! same permissions, which is then renamed over the original.
 
-use crate::report::printable;
+use crate::report::{not_a_command, printable};
 use crate::scan::{self, Finding, MAX_FILE_BYTES, Source};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
@@ -385,7 +385,8 @@ fn line_ranges(text: &str) -> Vec<(usize, usize)> {
 const CONTEXT: usize = 3;
 
 /// The planned fixes as a unified diff, for review. Repo text is escaped with
-/// [`printable`], and `\r` is not shown, so this is for reading; apply with `--fix=apply`.
+/// [`printable`], a line that holds a secret is not shown, nor is `\r`, so this is for reading;
+/// apply with `--fix=apply`.
 pub fn diff(plans: &[FileFix]) -> String {
     let mut s = String::new();
     for p in plans {
@@ -393,6 +394,7 @@ pub fn diff(plans: &[FileFix]) -> String {
         let (old, new) = (text(&p.original), text(&p.fixed));
         let old: Vec<&str> = old.lines().collect();
         let new: Vec<&str> = new.lines().collect();
+        let secret = scan::secret_lines(&old);
         let no_eol = !p.original.ends_with(b"\n");
         let name = printable(&p.file);
         let _ = writeln!(s, "--- a/{name}\n+++ b/{name}");
@@ -412,7 +414,11 @@ pub fn diff(plans: &[FileFix]) -> String {
                 } else {
                     ""
                 };
-                let (o, w) = (printable(old[k - 1]), printable(new[k - 1]));
+                let show = |line: &str| match secret[k - 1] {
+                    true => "(redacted: this line holds a secret)".to_string(),
+                    false => not_a_command(printable(line)),
+                };
+                let (o, w) = (show(old[k - 1]), show(new[k - 1]));
                 if p.lines[i..j].contains(&k) {
                     let _ = writeln!(s, "-{o}{eol}\n+{w}{eol}");
                 } else {

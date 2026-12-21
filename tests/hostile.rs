@@ -162,6 +162,41 @@ fn symlinks_out_of_the_repo_are_not_followed_in_staged_and_diff_modes() {
     );
 }
 
+/// `-o`, `--report` and `--write-baseline` name a file in the scanned repo, which can hold a
+/// symlink of that name to `~/.ssh/authorized_keys`; the report then carries text the repo chose.
+#[cfg(unix)]
+#[test]
+fn reports_are_never_written_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+    let dir = tmp("report-symlink").join("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    let victim = dir.parent().unwrap().join("victim");
+    std::fs::write(&victim, "mine\n").unwrap();
+    symlink("../victim", dir.join("plan.md")).unwrap();
+    symlink("../new-file", dir.join("dangling")).unwrap();
+    for args in [
+        &["-o", "plan.md"][..],
+        &["--report", "md=plan.md"],
+        &["--write-baseline", "plan.md"],
+        &["-o", "dangling"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_dewtrap"))
+            .args([&["scan", "."], args].concat())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains("symlink"), "{args:?}: {stderr}");
+    }
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine\n");
+    assert!(!dir.parent().unwrap().join("new-file").exists());
+    // The user's own link to standard output still works.
+    let out = dewtrap(&dir, &["scan", ".", "-o", "/dev/stdout"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
+}
+
 /// A symlink replaced by a regular file is a type change (T), which `--diff-filter=ACMR` used to drop.
 #[cfg(unix)]
 #[test]
@@ -260,6 +295,25 @@ fn peak_rss_kb(dir: &Path, args: &[&str]) -> u64 {
         std::thread::sleep(Duration::from_millis(5));
     }
     peak_kb
+}
+
+/// The config and the baseline on disk are only compared with the base's copies; a change can turn
+/// both into links to a file that never ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn comparing_with_the_base_reads_no_more_than_the_base_has() {
+    let dir = repo("endless-compare");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    std::fs::write(dir.join("known.txt"), "0123456789abcdef\n").unwrap();
+    commit_all(&dir, "base");
+    git(&dir, &["branch", "base"]);
+    std::fs::remove_file(dir.join("known.txt")).unwrap();
+    for name in ["known.txt", ".dewtrap.toml"] {
+        std::os::unix::fs::symlink("/dev/zero", dir.join(name)).unwrap();
+    }
+    commit_all(&dir, "change");
+    let kb = peak_rss_kb(&dir, &["scan", "--diff", "base", "--baseline", "known.txt"]);
+    assert!(kb < 128 << 10, "peak RSS {kb} kB");
 }
 
 /// A large blob in a change (zeros compress to almost nothing in a pack) was read whole three
