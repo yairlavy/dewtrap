@@ -68,7 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p action-test-fixture/pkg
-          printf 'eval(x)\n' > action-test-fixture/pkg/a.py
+          # The runner would act on this command if the scan step printed it as it is.
+          printf 'eval(x) # ##[error]workflow command from a scanned file\n' > action-test-fixture/pkg/a.py
       - name: dewtrap on a sub-directory
         id: sub
         uses: ./ # zizmor: ignore[self-repository] tests this checkout's action.yml; actionlint rejects `$/`

@@ -109,9 +109,18 @@ runs:
         fi
         md="$RUNNER_TEMP/dewtrap.md"
         sarif="$RUNNER_TEMP/dewtrap.sarif"
+        # The log shows lines of the scanned code, and the runner acts on `##[command]` anywhere in
+        # a line. Until it sees this random token again it acts on none.
+        token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         # dewtrap exits 0 clean, 1 on findings at or above fail-on, 2 on a tool error. Stop now on a
         # tool error; findings fail the job in the last step, after the reports are out.
-        run() { dewtrap "${args[@]}" "$@" -- "${paths[@]}"; local c=$?; [ "$c" -le 1 ] || exit "$c"; return "$c"; }
+        run() {
+          echo "::stop-commands::$token"
+          dewtrap "${args[@]}" "$@" -- "${paths[@]}" 2>&1; local c=$?
+          echo "::$token::"
+          [ "$c" -le 1 ] || exit "$c"
+          return "$c"
+        }
         if dewtrap scan --help | grep -q -e '--report'; then
           # One scan: text to the log, the other formats to files.
           reports=(--report "md=$md")
@@ -124,7 +133,13 @@ runs:
           if [ "$SARIF" = true ]; then run --format sarif -o "$sarif"; fi
         fi
         echo "markdown-file=$md" >> "$GITHUB_OUTPUT"
-        if [ "$SUMMARY" = true ]; then cat "$md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ "$SUMMARY" = true ]; then
+          # Over 1 MiB GitHub drops the whole summary, so a flood of findings would leave none.
+          if [ "$(wc -c < "$md")" -gt 1000000 ]; then
+            echo "The report is too long for the job summary; this is its start. The whole of it is in the log and in the markdown-file output." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          head -c 1000000 "$md" >> "$GITHUB_STEP_SUMMARY"
+        fi
         if [ "$SARIF" = true ]; then echo "sarif-file=$sarif" >> "$GITHUB_OUTPUT"; fi
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
 
