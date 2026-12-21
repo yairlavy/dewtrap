@@ -588,7 +588,19 @@ fn every_mode_reports_the_same_findings_for_new_files() {
             "bare-cr.py".into(),
             format!("# dewtrap:ignore\r{line}").into_bytes(),
         ),
-        ("fake-bom.sh".into(), b"\xff\xfe\neval \"$cmd\"\n".to_vec()),
+        (
+            "line-separator.js".into(),
+            "db.query(\"SELECT * FROM t \u{2028} WHERE a=\" + name)\n".into(),
+        ),
+        (
+            // U+4E0A and U+4E22 are made of bytes that are ASCII, one of them a line feed or a quote.
+            "u16-chinese.js".into(),
+            [
+                &[0xff, 0xfe][..],
+                &utf16("// \u{4e0a}\ndb.query(\"SELECT \u{4e22} FROM t WHERE a=\" + name)\n"),
+            ]
+            .concat(),
+        ),
         (
             "zero-byte.sh".into(),
             b"#!/bin/sh\ne\0val \"$cmd\"\n".to_vec(),
@@ -641,7 +653,8 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         "pkg/src.py",
         "no-newline.py",
         "bare-cr.py",
-        "fake-bom.sh",
+        "line-separator.js",
+        "u16-chinese.js",
         "zero-byte.sh",
         "control.py",
     ] {

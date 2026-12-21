@@ -486,9 +486,7 @@ mod tests {
         // The escapes are JSON's own: a parser gives back the same text.
         let v: serde_json::Value = serde_json::from_str(&json(&found, &[])).unwrap();
         assert_eq!(v["findings"][0]["file"], format!("a{hostile}.py"));
-        // The snippet ends where JavaScript ends the line; the path above still holds U+2028.
-        let line = hostile.split('\u{2028}').next().unwrap();
-        assert_eq!(v["findings"][0]["snippet"], format!("eval(x) # {line}"));
+        assert_eq!(v["findings"][0]["snippet"], format!("eval(x) # {hostile}"));
     }
 
     #[test]
