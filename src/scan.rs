@@ -764,6 +764,84 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_stops_where_the_snippet_does() {
+        let span = |before: usize| {
+            let line = format!("{}eval(x)", " +".repeat(before / 2));
+            let found = Engine::new().scan(&src("a.py", &format!("a{line}\n")));
+            assert_eq!(found[0].column, before + 2);
+            found[0].span
+        };
+        // The match is `eval(x`, six characters; the snippet keeps 160.
+        assert_eq!(span(100), Some((101, 6)));
+        assert_eq!(span(156), Some((157, 3)));
+        assert_eq!(span(158), Some((159, 1)));
+        assert_eq!(span(160), None);
+        let at_the_end = format!("{}eval(x)", "+".repeat(160));
+        assert_eq!(Engine::new().scan(&src("a.py", &at_the_end))[0].span, None);
+    }
+
+    #[test]
+    fn a_whole_file_guard_counts_for_its_own_rule_only() {
+        let text = "from ruamel.yaml import YAML\nd = yaml.load(f)\nget(u, verify=False)\n\
+                    d = yaml.load(f)\nget(u, verify=False)\n";
+        let found = Engine::new().scan(&src("a.py", text));
+        let got: Vec<_> = found.iter().map(|f| (f.rule_id, f.fixable)).collect();
+        let (yaml, tls) = (("INJ-007", false), ("WEB-001", true));
+        assert_eq!(got, [yaml, tls, yaml, tls]);
+    }
+
+    #[test]
+    fn a_harmless_file_has_no_candidate_rules() {
+        // Correct results do not show a prefilter that lets everything through, only the time does.
+        for path in ["a.py", "a.js", "a.sh", "a.yaml", "a.txt"] {
+            let sets = build_sets(&applicable(path));
+            assert_eq!(matching(&sets, "x = 1\n"), Vec::<usize>::new(), "{path}");
+        }
+    }
+
+    #[test]
+    fn where_text_ends_and_binary_begins() {
+        let with = |control: usize, len: usize| {
+            let mut b = vec![b'a'; len];
+            b[..control].fill(1);
+            is_binary(&b)
+        };
+        // More than 64 control bytes, and more than 1/16 of the first 8 KiB.
+        assert!(!with(64, 200) && with(65, 200));
+        assert!(!with(512, 8192) && with(513, 8192));
+        assert!(!with(512, 20_000) && with(513, 20_000));
+    }
+
+    #[test]
+    fn where_utf16_without_a_bom_begins() {
+        // 160 units, `high` of them with a NUL high byte and `low` others with a NUL low byte.
+        let order = |high: usize, low: usize, big: bool| {
+            let unit = |i: usize| match i {
+                i if i < high => [b'a', 0],
+                i if i < high + low => [0, b'a'],
+                _ => *b"aa",
+            };
+            let bytes: Vec<u8> = (0..160)
+                .flat_map(|i| {
+                    let [a, b] = unit(i);
+                    if big { [b, a] } else { [a, b] }
+                })
+                .collect();
+            utf16_without_bom(&bytes).map(|unit| unit([1, 0]))
+        };
+        for (big, one) in [(false, 1), (true, 256)] {
+            assert_eq!(order(80, 0, big), None, "half is not enough");
+            assert_eq!(order(81, 0, big), Some(one));
+            assert_eq!(
+                order(150, 10, big),
+                Some(one),
+                "a sixteenth may be the other way"
+            );
+            assert_eq!(order(149, 11, big), None);
+        }
+    }
+
+    #[test]
     fn fingerprint_ignores_indentation_but_not_content() {
         assert_eq!(
             fingerprint("X", "a", "  eval(x)"),

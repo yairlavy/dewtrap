@@ -526,6 +526,16 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_names_the_command_and_gives_gits_reason_escaped() {
+        let status = std::process::ExitStatus::default();
+        let said = failure(&["diff", "--cached"], status, b"fatal: bad \x1b[2J\n");
+        assert_eq!(said, "git diff failed: fatal: bad \\u{1b}[2J");
+        // Without a word from git, its exit status.
+        let said = failure(&["log"], status, b"");
+        assert_eq!(said, format!("git log failed: {status}"));
+    }
+
+    #[test]
     fn huge_hunk_numbers_do_not_overflow() {
         let diff = format!(
             "diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -1 +{},2 @@\n",

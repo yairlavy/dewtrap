@@ -547,6 +547,49 @@ mod tests {
     }
 
     #[test]
+    fn either_sign_of_ruamel_stops_the_yaml_fix() {
+        let line = "d = yaml.load(f)";
+        assert!(fix_line("INJ-007", "import yaml\n", line).is_some());
+        for file in ["import ruamel.yaml as yaml\n", "yaml = YAML(typ='safe')\n"] {
+            assert_eq!(fix_line("INJ-007", file, line), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn the_diff_joins_changes_whose_context_touches() {
+        let headers = |changed: &[usize]| {
+            let line = |n: usize, new: bool| match new && changed.contains(&n) {
+                true => format!("new {n}\n"),
+                false => format!("line {n}\n"),
+            };
+            let text = |new| {
+                (1..=30)
+                    .map(|n| line(n, new))
+                    .collect::<String>()
+                    .into_bytes()
+            };
+            let out = diff(&[FileFix {
+                file: "a.py".into(),
+                target: PathBuf::new(),
+                original: text(false),
+                fixed: text(true),
+                lines: changed.to_vec(),
+                count: changed.len(),
+            }]);
+            for n in changed {
+                assert!(out.contains(&format!("-line {n}\n+new {n}\n")), "{out}");
+            }
+            assert!(!out.contains("No newline"), "{out}");
+            let headers = out.lines().filter(|l| l.starts_with("@@"));
+            headers.map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(headers(&[15]), ["@@ -12,7 +12,7 @@"]);
+        assert_eq!(headers(&[2, 9]), ["@@ -1,12 +1,12 @@"]);
+        assert_eq!(headers(&[2, 10]), ["@@ -1,5 +1,5 @@", "@@ -7,7 +7,7 @@"]);
+        assert_eq!(headers(&[30]), ["@@ -27,4 +27,4 @@"]);
+    }
+
+    #[test]
     fn tls_fixes_are_exact() {
         let fix = |id: &str, line: &str| fix_line(id, line, line);
         assert_eq!(fix("WEB-001", "x(ssl_verify=False)"), None);

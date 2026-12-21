@@ -886,6 +886,16 @@ fn fix_previews_applies_and_leaves_suppressed_and_baselined_lines() {
 }
 
 #[test]
+fn fix_apply_says_how_much_it_fixed() {
+    let dir = repo("fix-count");
+    std::fs::write(dir.join("a.py"), "get(u, verify=False)\n".repeat(2)).unwrap();
+    std::fs::write(dir.join("b.py"), "get(u, verify=False)\n").unwrap();
+    let out = dewtrap(&dir, &["scan", "--fix=apply"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("fixed 3 findings in 2 files"), "{stderr}");
+}
+
+#[test]
 fn fix_refuses_git_modes() {
     let dir = repo("fix-modes");
     std::fs::write(dir.join("a.py"), "cfg = yaml.load(f)\n").unwrap();

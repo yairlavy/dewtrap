@@ -490,6 +490,40 @@ mod tests {
     }
 
     #[test]
+    fn each_severity_has_its_color_and_the_table_counts_findings() {
+        let mut found = Engine::new().scan(&Source {
+            path: "a.py".into(),
+            text: "eval(x)\neval(y)\neval(z)\n".into(),
+            added: None,
+        });
+        assert!(text(&found, false).contains("P1      3  INJ-005 3\n"));
+        for (severity, code) in [
+            (Severity::P0, "\x1b[1;31m"),
+            (Severity::P1, "\x1b[31m"),
+            (Severity::P2, "\x1b[33m"),
+            (Severity::P3, "\x1b[34m"),
+        ] {
+            found[0].severity = severity;
+            let out = text(&found[..1], true);
+            assert!(
+                out.starts_with(&format!("{code}{severity:?}{RESET}")),
+                "{out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_that_need_quoting_are_quoted() {
+        assert_eq!(shell_quote("src/a-b_1.py"), "src/a-b_1.py");
+        assert_eq!(shell_quote("a;b"), "'a;b'");
+        assert_eq!(shell_quote(""), "''");
+        // A backtick on either side needs the space that Markdown then strips.
+        assert_eq!(code_span("a"), "`a`");
+        assert_eq!(code_span("`a"), "`` `a ``");
+        assert_eq!(code_span("a`"), "`` a` ``");
+    }
+
+    #[test]
     fn color_codes_are_ours_only() {
         let found = Engine::new().scan(&Source {
             path: "a\u{1b}[2J.py".into(),
