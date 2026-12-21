@@ -77,12 +77,13 @@ dewtrap treats everything in a scanned repository as hostile. Hardening done bef
 - Huge or sparse files are no longer read whole before the 1 MiB cap is checked, and corrupt hunk numbers no longer overflow in diff parsing.
 - `hook install` no longer writes through a symlinked hook.
 - Paths, snippets and git error messages cannot send terminal escape sequences into the output, file names cannot inject Markdown into the fix plan, and the fix plan's verify command shell-quotes the path.
-
-[Unreleased]: https://github.com/yairlavy/dewtrap/commits/main
 - git may not use any transport while dewtrap runs it. In a partial clone git fetches missing objects by itself, with the `core.sshCommand` and URL of the scanned repository's config. Fetch the missing objects of a partial clone before the scan.
 - `-o`, `--report` and `--write-baseline` refuse to write through a symlink; the scanned repository could hold `plan.md` as a link to `~/.ssh/authorized_keys`.
+- The base of a `--history=A..B` range is where B forked from A, not where HEAD did; a range that shares no history with HEAD, such as `gh-pages`, stopped with an error, and the pre-push hook refused the push.
 - With `--diff` and for a `--history` range, a baseline that git tracks is read from the base, so a pull request cannot add its own findings to it.
 - A file can no longer hide its findings with a bare CR or U+2028 as its line end, a false UTF-16 byte order mark, NULs inside words, control characters in a comment, a placeholder before the real secret, or a name that is not UTF-8.
-- ripgrep's `.ignore` files are not read; they hid files from a directory scan only. An ignore or config file that is not a regular file of at most 1 MiB stops the scan (a link to `/dev/zero` used all memory).
-- Every report escapes invisible characters (tags, variation selectors, zero-width, Hangul fillers), `##[command]` and a leading `::command::`, which the GitHub runner acts on. The diff that `--fix` prints does not show lines that hold a secret.
+- ripgrep's `.ignore` files are not read; they hid files from a directory scan only. An ignore file, or a config that dewtrap finds, stops the scan unless it is a regular file of at most 1 MiB (a link to `/dev/zero` used all memory).
+- Every report escapes the characters that Unicode marks as invisible or that reorder text (tags, variation selectors except U+FE0F, zero-width and bidi characters, Hangul fillers), `##[command]` and a leading `::command::`, which the GitHub runner acts on. The diff that `--fix` prints leaves out every line that a secret rule matches, suppressed or not, and the body of private keys.
 - The GitHub Action builds the scanner outside the checkout, where a pull request's `rust-toolchain.toml` could name its own `cargo`, and stops workflow commands while it prints the scan.
+
+[Unreleased]: https://github.com/yairlavy/dewtrap/commits/main
