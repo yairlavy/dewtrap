@@ -178,3 +178,20 @@ I branched from a local `origin/main` that was not fetched after a rebase-merge,
 
 **L39. Two invariants I wrote down for the new fuzz targets were false on main: an unclosed `reason="` swallowed `expires=`, and JSON output carried raw C1 and bidi characters (#65).**
 *Why:* both were "obviously true" from reading the code. *Rule:* an invariant goes into a property test and runs (here 30,000 cases) before it is written into a doc or an assurance row.
+
+## 21 December 2026 review (PRs #68 to #73)
+
+**L40. The weekly mutants job died with "the runner has received a shutdown signal", which reads like GitHub's fault.**
+*Why:* the seventh mutant made a reader return "more input" for ever, and a unit test pushed into a `Vec` until the machine had no memory. *Rule:* a job that runs broken code on purpose gets a memory limit as well as a timeout; reproduce the step that was running before blaming the runner.
+
+**L41. A new test placed "next to the related one" took the `#[cfg(unix)]` of the test below it, and the suite no longer compiled on Windows.**
+*Why:* I inserted before `#[test]`, not before the attributes and comments above it. *Rule:* insert a test above the doc comment of the next one, and look at the lines before and after it in the diff.
+
+**L42. A corpus file named `nul.sh` broke the tests on Windows, where NUL is a device whatever the extension.**
+*Rule:* no test file is named like a device (`nul`, `con`, `aux`, `prn`, `com1`).
+
+**L43. Two worktrees with one `CARGO_TARGET_DIR` overwrote each other's `target/debug/dewtrap`, so a running suite tested the other branch's binary.**
+*Rule:* one target directory per worktree while both build; copy an existing one to save the first build.
+
+**L44. The test for a missing git object asserted the words of git 2.43; git 2.56 says something else.**
+*Rule:* match on what dewtrap says, and list every wording of git it relies on; CI runs a newer git than this container.

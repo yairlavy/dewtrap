@@ -64,6 +64,19 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | A `#!` line is used to change which rules run | It can only add a language's rules to a file named without an extension, never remove one | `a_script_without_an_extension_gets_the_rules_of_its_shebang` |
 | A workflow pins the Action to a commit but runs a newer scanner | The Action installs the version of its own checkout and builds that checkout when no release matches; `latest` only on request | `action-test.yml` (sub-directory job checks the installed version) |
 | A check that did not run reads as a pass: the pre-push hook without an upstream | The hook prints a warning that nothing was scanned (it still lets the push through) | `pre_push_hook_says_when_it_has_nothing_to_compare_with` |
+| A partial clone's config makes git fetch, and so run its `core.sshCommand`, while dewtrap reads an object | `GIT_ALLOW_PROTOCOL=none` and `GIT_NO_LAZY_FETCH=1` on every git call; a missing object is an error | `a_partial_clone_makes_no_network_call_and_runs_no_ssh_command` |
+| The repository holds the report's file name as a symlink to a file outside it | `-o`, `--report` and `--write-baseline` refuse a symlink (`/dev` aside) | `reports_are_never_written_through_a_symlink` |
+| A pull request adds its own findings to the baseline file | With a base, a baseline that git tracks is read where HEAD forked from it; a file that only the change adds counts as empty | `diff_and_history_use_the_baseline_from_the_base` |
+| A file hides its findings through line ends, encoding or control characters that an interpreter accepts and dewtrap read differently | A bare CR, U+2028 and U+2029 end a line; UTF-16 decoding keeps every ASCII byte; NULs are dropped; a source name or `#!` line beats the binary heuristic | `a_bare_cr_and_the_javascript_separators_end_a_line`, `a_file_named_like_code_is_scanned_whatever_its_bytes_look_like`, `every_mode_reports_the_same_findings_for_new_files` |
+| A placeholder in front of a live secret on one line decides for the line | Every match of a rule on the line is validated until one is real | `a_placeholder_does_not_hide_the_real_secret_after_it` |
+| An ignore or config file that never ends (a link to `/dev/zero`) exhausts memory | Settings files must be regular files of at most 1 MiB; the walk opens an ignore file only on entering its directory | `endless_ignore_and_config_files_are_not_read` |
+| A tree or a change with many files exhausts memory | Files are read, scanned and dropped one by one; in git modes 16 MiB at a time | `memory_does_not_grow_with_the_number_of_files` |
+| A line that only a merge commit added is in no diff | `--history` reads git's dense combined diff of merges | `history_finds_lines_that_only_a_merge_added` |
+| Text that only a model sees (tag characters, variation selectors) reaches an AI agent through a report | `printable` and `json_safe` escape every invisible character | `hidden_text_and_runner_commands_never_reach_the_reader_raw` |
+| A snippet in a CI log is a workflow command (`##[stop-commands]x` anywhere in a line, `::cmd::` at its start) | Both are broken up in every format; the Action also prints the scan between `::stop-commands::` and a random token | `hidden_text_and_runner_commands_never_reach_the_reader_raw`, `a_snippet_cannot_start_a_line_with_a_workflow_command` |
+| The diff printed by `--fix` leaks a secret | A line that holds a secret is shown as redacted | `fix_diff_shows_no_secret_and_starts_no_workflow_command` |
+| The Action's source build runs a program from the pull request (`rust-toolchain.toml` with `path`) | The build runs in `RUNNER_TEMP` | `action-test.yml` (hostile checkout step) |
+| A push of another branch than the checked-out one is not scanned | The pre-push hook reads the refs that git gives it | `pre_push_hook_says_when_it_has_nothing_to_compare_with` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
@@ -72,13 +85,14 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 These are tracked in the roadmap and in `docs/SECURITY_TESTING.md`:
 
 - Rules are regular expressions over single lines: they miss data flow across lines and files, and an attacker who knows the rules can write code that avoids them. dewtrap is one layer, not a proof that code is safe.
-- In git modes, a file name that is not valid UTF-8 is skipped.
+- `-o DIR/report.md` still follows a symlink that stands for a *directory* on the way.
+- In a directory scan, a file that git tracks but `.gitignore` lists is not scanned; the git modes scan it.
 - The staged (pre-commit) mode trusts the working tree's `.dewtrap.toml` and `.dewtrapignore`, because it runs on the developer's own machine. So does a directory scan (`dewtrap scan .`): in CI on a pull request, use `--diff`.
 - A file named on the command line is still scanned when only `.gitignore` or `.dewtrapignore` lists it.
 - git's own memory use for the text diff of a very large blob is outside dewtrap's control.
 - The redacted form of a secret line keeps up to 12 characters of the text before the match. A second secret that no rule recognizes, standing in those 12 characters, would be shown.
 - The cap of 1,000 findings per rule per file is applied before the baseline: in a file with more than 1,000 baselined findings of one rule, a new one past the first 1,000 is not reported (the warning is printed on every run).
-- UTF-16 without a BOM is recognized only when most of its text is Latin-1; in other scripts it is still skipped as binary, without a warning.
+- UTF-16 without a BOM is recognized only when most of its text is Latin-1; in other scripts it is still skipped as binary, without a warning, unless its name is that of a source file.
 - In `--history`, a script named without an extension is scoped by its `#!` line only in the commit that added line 1.
 - The pre-push hook lets a push through when it has no upstream and no `origin/HEAD`; it warns, it does not scan.
 - The new fuzz targets (`config`, `suppress`, `report`) are built on every pull request but run only in the nightly workflow.

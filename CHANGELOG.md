@@ -8,8 +8,9 @@ First public release: a fast, fully local security and code-quality scanner for 
 
 ### Added
 
-- **137 rules in 18 families**: secrets (SEC), injection (INJ), web (WEB), crypto (CRY), file system (FS), C/C++ memory safety (MEM), shell (SH), system privileges (SYS), LLM output handling (LLM), agent permissions (AGT), hidden Unicode in prompts and rules files (PRM), CI/CD (CICD), AI slop (SLOP), logging (LOG), error handling (ERR), infrastructure as code (IAC), MCP config (MCP) and supply chain (DEP). Every rule has an ID, severity, fix and bad/good examples that tests check; `dewtrap rules` lists them and `dewtrap explain RULE-ID` shows why each matters.
+- **139 rules in 18 families**: secrets (SEC), injection (INJ), web (WEB), crypto (CRY), file system (FS), C/C++ memory safety (MEM), shell (SH), system privileges (SYS), LLM output handling (LLM), agent permissions (AGT), hidden Unicode in prompts and rules files (PRM), CI/CD (CICD), AI slop (SLOP), logging (LOG), error handling (ERR), infrastructure as code (IAC), MCP config (MCP) and supply chain (DEP). Every rule has an ID, severity, fix and bad/good examples that tests check; `dewtrap rules` lists them and `dewtrap explain RULE-ID` shows why each matters.
   - Secrets include database URLs with passwords, Stripe, Google and Slack webhook keys, secrets in env-style names, and secrets in public frontend env vars.
+  - Tokens of AI, registry and hosting providers (SEC-012), agent permission switches of Claude Code, Codex, Gemini, Copilot, Amazon Q and VS Code (AGT-002), and Python that reads as something other than it runs (PRM-003).
   - Config files (YAML, JSON, TOML, HCL, `.env`) get their own scope, with rules for Dockerfile, Kubernetes, Compose and Terraform, MCP servers (unpinned `npx -y`, shell servers, `enableAllProjectMcpServers`), installs from URLs and registries with TLS turned off.
 - **Diff-aware scanning**: `dewtrap scan` for a whole tree (honoring `.gitignore` and `.dewtrapignore`), `--staged` for the next commit and `--diff REF` for a branch, both reporting only added lines. Files are scanned in parallel, each only by the rules for its kind. A script named without an extension gets the rules of its `#!` line (shell, Python, Node), and `.vue` and `.svelte` files get the JavaScript rules.
 - **History scanning**: `scan --history [REVSPEC]` scans every line added across git history (default: all commits reachable from HEAD), so a secret committed and later removed is still found; each finding records its commit. For a range, the config comes from the base.
@@ -41,6 +42,12 @@ First public release: a fast, fully local security and code-quality scanner for 
 - `[scan] exclude` applies however the path is spelled (`dewtrap scan ../proj`, a symlinked root, a file named on the command line, which is reported as not scanned).
 - SARIF `artifactLocation.uri` is percent-encoded, so a path with a space, `#`, `%` or `:` is a valid URI.
 - A staged file whose name starts like a stage number (`1:x.py`) no longer stops the scan.
+- `--diff` and `--staged` start one git process for file contents instead of one per changed file (499 files: 1.2 s instead of 48 to 70 s on a machine where starting git is slow), and a directory scan no longer loads the whole tree into memory.
+- `--history` reports lines that only a merge commit added, such as those written while resolving a conflict.
+- PRM-002 no longer flags Persian spelling and emoji, and placeholder AWS and GitHub tokens (`ghp_xxxx...`) are not P0 findings.
+- INJ-003 and INJ-022 match `shell=True` and `shell: true` on a line of their own; CICD-004 matches event text behind a condition or inside `toJSON()` and `format()`.
+- The pre-push hook scans the branches and tags that are pushed, not always HEAD. Reinstall it with `dewtrap hook install --pre-push --force`.
+- `dewtrap scan . | head` no longer ends in a panic with exit code 101.
 - Scans stay linear on a diff with very many hunks and on a file with very many fixable findings (52 s and 6 s before, under half a second now).
 
 ### Security
@@ -72,3 +79,10 @@ dewtrap treats everything in a scanned repository as hostile. Hardening done bef
 - Paths, snippets and git error messages cannot send terminal escape sequences into the output, file names cannot inject Markdown into the fix plan, and the fix plan's verify command shell-quotes the path.
 
 [Unreleased]: https://github.com/yairlavy/dewtrap/commits/main
+- git may not use any transport while dewtrap runs it. In a partial clone git fetches missing objects by itself, with the `core.sshCommand` and URL of the scanned repository's config. Fetch the missing objects of a partial clone before the scan.
+- `-o`, `--report` and `--write-baseline` refuse to write through a symlink; the scanned repository could hold `plan.md` as a link to `~/.ssh/authorized_keys`.
+- With `--diff` and for a `--history` range, a baseline that git tracks is read from the base, so a pull request cannot add its own findings to it.
+- A file can no longer hide its findings with a bare CR or U+2028 as its line end, a false UTF-16 byte order mark, NULs inside words, control characters in a comment, a placeholder before the real secret, or a name that is not UTF-8.
+- ripgrep's `.ignore` files are not read; they hid files from a directory scan only. An ignore or config file that is not a regular file of at most 1 MiB stops the scan (a link to `/dev/zero` used all memory).
+- Every report escapes invisible characters (tags, variation selectors, zero-width, Hangul fillers), `##[command]` and a leading `::command::`, which the GitHub runner acts on. The diff that `--fix` prints does not show lines that hold a secret.
+- The GitHub Action builds the scanner outside the checkout, where a pull request's `rust-toolchain.toml` could name its own `cargo`, and stops workflow commands while it prints the scan.
