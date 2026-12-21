@@ -589,7 +589,7 @@ fn every_mode_reports_the_same_findings_for_new_files() {
             format!("# dewtrap:ignore\r{line}").into_bytes(),
         ),
         ("fake-bom.sh".into(), b"\xff\xfe\neval \"$cmd\"\n".to_vec()),
-        ("nul.sh".into(), b"#!/bin/sh\ne\0val \"$cmd\"\n".to_vec()),
+        ("zero-byte.sh".into(), b"#!/bin/sh\ne\0val \"$cmd\"\n".to_vec()),
         (
             "control.py".into(),
             [&b"# "[..], &b"\x01".repeat(900), b"\n", line.as_bytes()].concat(),
@@ -639,7 +639,7 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         "no-newline.py",
         "bare-cr.py",
         "fake-bom.sh",
-        "nul.sh",
+        "zero-byte.sh",
         "control.py",
     ] {
         let file = format!("\"file\":\"{odd}\"");
