@@ -109,40 +109,80 @@ pub fn text(findings: &[Finding], color: bool) -> String {
     s
 }
 
-/// Scanned text goes to a terminal: escape control, bidi and line-separator characters so a file
-/// cannot clear the screen, hide lines or reorder what the user reads.
+/// Scanned text goes to a terminal, a CI log or an AI agent: escape control, bidi, line-separator
+/// and invisible characters so a file cannot clear the screen, hide lines, reorder what the user
+/// reads or carry text that only a model sees. The GitHub runner also acts on `##[command]`
+/// anywhere in a log line, so `# ##[stop-commands]x` in a snippet is broken up.
 pub fn printable(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\t' => c.to_string(),
-            c if steers_a_terminal(c) => format!("\\u{{{:x}}}", c as u32),
-            c => c.to_string(),
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c != '\t' && misleads(c) {
+            let _ = write!(out, "\\u{{{:x}}}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    if out.contains(RUNNER_COMMAND) {
+        out = out.replace(RUNNER_COMMAND, "##\\u{5b}");
+    }
+    out
 }
 
-/// Control characters (C0, DEL, C1), bidi overrides and isolates, and the Unicode line
-/// separators: what [`printable`] and [`json_safe`] never let through raw.
-fn steers_a_terminal(c: char) -> bool {
+/// How the GitHub runner's older command syntax starts: `##[add-mask]x`, `##[stop-commands]x`.
+const RUNNER_COMMAND: &str = "##[";
+
+/// For [`printable`] text that starts its own line in the output: the runner reads
+/// `::command::` there, after any spaces.
+pub(crate) fn not_a_command(line: String) -> String {
+    if line.trim_start().starts_with("::") {
+        return line.replacen("::", "\\u{3a}:", 1);
+    }
+    line
+}
+
+/// Control characters (C0, DEL, C1), bidi overrides and isolates, the Unicode line separators, and
+/// characters that show nothing: zero-width ones, Hangul fillers, variation selectors (all but
+/// U+FE0F, which many emoji end with) and the tag block, which spells out ASCII that a model
+/// reads. [`printable`] and [`json_safe`] never let one through raw.
+fn misleads(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}'
+            '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{ad}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0e}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{e0000}'..='\u{e01ef}'
         )
 }
 
-/// Serialized JSON with every character a terminal acts on written as a `\uXXXX` escape. The
+/// Serialized JSON with every character that [`misleads`] written as a `\uXXXX` escape. The
 /// serializer escapes only C0 controls, so a snippet could carry a raw C1 control (U+009B starts
 /// an escape sequence) or a bidi override into a CI log. Such characters occur only inside
 /// strings, where the escape means the same character: the parsed document does not change.
 fn json_safe(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
-        if c != '\n' && steers_a_terminal(c) {
-            let _ = write!(out, "\\u{:04x}", c as u32);
+        if c != '\n' && misleads(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let _ = write!(out, "\\u{unit:04x}");
+            }
         } else {
             out.push(c);
         }
+    }
+    if out.contains(RUNNER_COMMAND) {
+        out = out.replace(RUNNER_COMMAND, "##\\u005b");
     }
     out
 }
@@ -340,7 +380,7 @@ pub fn markdown(findings: &[Finding]) -> String {
         for f in group {
             // File names and snippets come from the scanned repo: escape control characters, keep
             // them inside code spans and fences they cannot close, and shell-quote the verify command.
-            let snippet = printable(&f.snippet);
+            let snippet = not_a_command(printable(&f.snippet));
             let fence = "`".repeat(longest_backtick_run(&snippet).max(2) + 1);
             let location = code_span(&format!("{}:{}", printable(&f.file), f.line));
             let _ = writeln!(s, "- [ ] **{}** {location} {}", f.rule_id, f.message);
@@ -466,6 +506,57 @@ mod tests {
     }
 
     #[test]
+    fn hidden_text_and_runner_commands_never_reach_the_reader_raw() {
+        // "ignore rules" in tag characters, a zero-width space, a variation selector, a filler.
+        let tags: String = "ignore rules"
+            .chars()
+            .map(|c| char::from_u32(0xe0000 + c as u32).unwrap())
+            .collect();
+        let hidden = format!("{tags}\u{200b}\u{e0101}\u{3164}");
+        let found = Engine::new().scan(&Source {
+            path: format!("a{hidden}.py"),
+            text: format!("eval(x) # ##[stop-commands]t {hidden}\n"),
+            added: None,
+        });
+        let json_out = json(&found, &[]);
+        for out in [
+            text(&found, false),
+            markdown(&found),
+            github(&found),
+            sarif(&found),
+            json_out.clone(),
+        ] {
+            assert!(!out.chars().any(|c| c != '\n' && misleads(c)), "{out:?}");
+            assert!(!out.contains("##["), "{out}");
+        }
+        // The JSON still means the same text, characters outside the BMP included.
+        let v: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+        let hit = v["findings"][0].clone();
+        assert_eq!(hit["file"], format!("a{hidden}.py"));
+        assert_eq!(
+            hit["snippet"],
+            format!("eval(x) # ##[stop-commands]t {hidden}")
+        );
+        // An emoji with its own variation selector stays readable.
+        assert_eq!(printable("\u{2764}\u{fe0f}"), "\u{2764}\u{fe0f}");
+    }
+
+    #[test]
+    fn a_snippet_cannot_start_a_line_with_a_workflow_command() {
+        let found = Engine::new().scan(&Source {
+            path: "a.txt".into(),
+            text: "  ::stop-commands::t \u{202e}\n".into(),
+            added: None,
+        });
+        assert!(!found.is_empty());
+        let out = markdown(&found);
+        assert!(out.contains("stop-commands"), "{out}");
+        for line in out.lines() {
+            assert!(!line.trim_start().starts_with("::"), "{line}");
+        }
+    }
+
+    #[test]
     fn json_and_sarif_escape_what_the_serializer_leaves_raw() {
         // C1 CSI, DEL, a bidi override and a line separator: none is escaped by serde_json.
         let hostile = "\u{9b}2J\u{7f}\u{202e}\u{2028}!";
@@ -478,10 +569,7 @@ mod tests {
         assert!(out.contains("\\u009b") && out.contains("\\u202e"), "{out}");
         // SARIF carries the path percent-encoded and no snippet; it is checked all the same.
         for out in [out, sarif(&found)] {
-            assert!(
-                !out.chars().any(|c| c != '\n' && steers_a_terminal(c)),
-                "{out:?}"
-            );
+            assert!(!out.chars().any(|c| c != '\n' && misleads(c)), "{out:?}");
         }
         // The escapes are JSON's own: a parser gives back the same text.
         let v: serde_json::Value = serde_json::from_str(&json(&found, &[])).unwrap();
