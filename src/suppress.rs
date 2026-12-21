@@ -123,6 +123,14 @@ mod tests {
     }
 
     #[test]
+    fn both_dashes_of_a_date_are_checked_and_today_is_a_day() {
+        assert_eq!(parse_day("2027/01-31"), None);
+        assert_eq!(parse_day("2027-01/31"), None);
+        // An expiry is compared with this: a wrong unit would end no suppression, or all of them.
+        assert!((20_261_201..21_000_101).contains(&today()), "{}", today());
+    }
+
+    #[test]
     fn plain_and_id_forms_still_work() {
         assert!(s("eval(x)  # dewtrap:ignore", "INJ-005"));
         assert!(s(
