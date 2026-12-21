@@ -137,22 +137,52 @@ pub fn not_fake(s: &str) -> bool {
         .any(|w| w.windows(2).all(|p| p[1] == p[0].wrapping_add(1)) || w.iter().all(|&c| c == w[0]))
 }
 
+/// An AWS key ID, but not one from AWS's documentation, which all end in `EXAMPLE`.
+pub fn aws_key(m: &str) -> bool {
+    !m.ends_with("EXAMPLE") && not_fake(m)
+}
+
+/// A word that marks a value, or the name it is given to, as made up. Checked on the match, not on
+/// the line: a comment or a neighbouring `example.com` says nothing about the secret.
+fn placeholder(m: &str) -> bool {
+    let m = m.to_ascii_lowercase();
+    [
+        "example",
+        "changeme",
+        "your-",
+        "your_",
+        "xxx",
+        "${",
+        "placeholder",
+        "dummy",
+        "redacted",
+        "***",
+    ]
+    .iter()
+    .any(|word| m.contains(word))
+}
+
 /// For a `name = "value"` match: true when the value looks machine-generated rather than a word,
 /// a placeholder or an environment variable name.
 pub fn random_value(m: &str) -> bool {
-    looks_random(
-        m.trim_end_matches(['"', '\''])
-            .rsplit(['"', '\''])
-            .next()
-            .unwrap_or(""),
-    )
+    !placeholder(m)
+        && looks_random(
+            m.trim_end_matches(['"', '\''])
+                .rsplit(['"', '\''])
+                .next()
+                .unwrap_or(""),
+        )
 }
 
 /// For a `NAME=value`, `NAME: value` or `"NAME": "value"` match: the value after the first `:` or
 /// `=` looks machine-generated.
 pub fn assigned_random(m: &str) -> bool {
-    m.split_once([':', '='])
-        .is_some_and(|(_, v)| looks_random(v.trim().trim_matches(['"', '\''])))
+    let name = m.to_ascii_lowercase();
+    let made_up = ["fake", "mock", "test", "sample"];
+    !placeholder(m)
+        && !made_up.iter().any(|word| name.contains(word))
+        && m.split_once([':', '='])
+            .is_some_and(|(_, v)| looks_random(v.trim().trim_matches(['"', '\''])))
 }
 
 /// For a `scheme://user:password@` match: false when the password is a plain word (`password`,
@@ -187,6 +217,9 @@ fn entropy(s: &str) -> f64 {
         .sum()
 }
 
+/// A C line that is only a comment. Not `*out = strcat(..)`, nor code after `/* .. */`.
+const C_COMMENT: &str = r"^\s*(//|\*([\s/]|$)|/\*([^*]|\*[^/])*(\*+/\s*)?$)";
+
 /// Text an LLM call returns, as it usually appears in Python and JS SDK code.
 macro_rules! llm_out {
     () => {
@@ -202,15 +235,20 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P0,
         scope: Scope::Any,
         pattern: r"\b(AKIA|ASIA)[0-9A-Z]{16}\b",
-        unless: Some("EXAMPLE"), // AWS documentation example keys end in EXAMPLE
-        validate: None,
+        unless: None,
+        // The key ends in EXAMPLE, not the line: `EXAMPLE_KEY = "AKIA..."` can be a live key.
+        validate: Some(aws_key),
         message: "AWS access key ID in source",
         why: "Keys in git history stay valid until rotated and are harvested by bots within minutes of a push.",
         fix: "Revoke the key, move it to a secret store or environment variable, and purge it from history.",
-        bad: &[concat!("aws_key = \"AKIA", "Q3XB4ZC7RT2MLW9P\"")],
+        bad: &[
+            concat!("aws_key = \"AKIA", "Q3XB4ZC7RT2MLW9P\""),
+            concat!("EXAMPLE_KEY = \"AKIA", "Q3XB4ZC7RT2MLW9P\""),
+        ],
         good: &[
             "aws_key = os.environ[\"AWS_ACCESS_KEY_ID\"]",
             concat!("doc_key = \"AKIA", "IOSFODNN7EXAMPLE\""),
+            concat!("doc_key = \"AKIA", "XXXXXXXXXXXXXXXX\""),
         ],
     },
     Rule {
@@ -251,7 +289,7 @@ pub static RULES: &[Rule] = &[
         scope: Scope::Any,
         pattern: r"\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})",
         unless: None,
-        validate: None,
+        validate: Some(not_fake),
         message: "GitHub token in source",
         why: "A GitHub token can push code, read private repos or change CI, depending on its scopes.",
         fix: "Revoke it in GitHub settings and use a CI secret or short-lived OIDC token.",
@@ -259,7 +297,10 @@ pub static RULES: &[Rule] = &[
             "token = \"ghp_",
             "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8\""
         )],
-        good: &["token = os.getenv(\"GITHUB_TOKEN\")"],
+        good: &[
+            "token = os.getenv(\"GITHUB_TOKEN\")",
+            concat!("token = \"ghp_", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\""),
+        ],
     },
     Rule {
         id: "SEC-005",
@@ -281,9 +322,7 @@ pub static RULES: &[Rule] = &[
         // A lower-case prefix (db_password, newPassword) is part of the name. An upper-case one
         // is not: LABEL_AUTH_TOKEN and ONE_PASSWORD are constants and i18n keys, left to SEC-011.
         pattern: r#"\b[a-z0-9_]*(?i:api[_-]?key|secret[_-]?(access[_-]?)?key|client[_-]?secret|password|passwd|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["'][^"'\s]{8,}["']"#,
-        unless: Some(
-            r#"(?i)(example|changeme|your[_-]|xxx|<[a-z_-]+>|\$\{|placeholder|dummy|redacted|\*\*\*)"#,
-        ),
+        unless: None,
         validate: Some(random_value),
         message: "Hard-coded credential",
         why: "Credentials in code end up in git history, logs and every clone of the repo.",
@@ -294,6 +333,8 @@ pub static RULES: &[Rule] = &[
             "db_password = 'S3cur3P@ssw0rd!'", // dewtrap:ignore rule example
             "   zapApiKey: \"v9dn0balpqas1pcc281tn5ood1\",",
             "PASSWORD = \"Tr0ub4dor&3xyz\"",
+            // A placeholder word next to the value is not the value.
+            "login(\"https://example.com\", password=\"Sup3rS3cretValue!\")",
             concat!(
                 "aws_secret_access_key = \"kR9vT2mXq7Lp4Wz8",
                 "Nc3Bf6Hj1Yd5Gs0Ae9UoIiMm\""
@@ -301,6 +342,8 @@ pub static RULES: &[Rule] = &[
         ],
         good: &[
             "password = os.environ[\"DB_PASSWORD\"]",
+            "password = \"example-Passw0rd1\"",
+            "password = \"${DB_PASSWORD_2}\"",
             "api_key = \"your-api-key-here\"", // dewtrap:ignore rule example
             "api_key=\"gateway-api-secret\",",
             "\"LABEL_TWO_FACTOR_AUTH_TOKEN\": \"2FA-token\",",
@@ -406,15 +449,14 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::Any,
         pattern: r#"\b[A-Z][A-Z0-9_]*_(SECRET|SECRET_KEY|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|SIGNING_KEY|PASSWORD|PASSWD|TOKEN|ACCESS_TOKEN|AUTH_TOKEN)["']?\]?\s*[:=]\s*["']?[^\s"'$<{(\[,;]{16,}"#,
-        unless: Some(
-            r#"(?i)(example|fake|dummy|mock|test|sample|placeholder|changeme|your[_-]|xxx|redacted|\*\*\*)"#,
-        ),
+        unless: None,
         validate: Some(assigned_random),
         message: "Secret assigned to an environment-style variable (JWT_SECRET, *_API_KEY, MCP env)",
         why: "A literal in .env, Dockerfile ENV, MCP server env or code ends up in git history and every image layer.",
         fix: "Leave the value out of the file and inject it from the environment or a secret manager at runtime.",
         bad: &[
             concat!("JWT_SECRET=", "q8Vz3Lk2Pw7Rt9Xm4Bn6Yc"),
+            concat!("JWT_SECRET=", "q8Vz3Lk2Pw7Rt9Xm4Bn6Yc # latest"),
             concat!("\"BRAVE_API_KEY\": \"BSAk3", "Lq9Vx2Rm7Tp4Wn8Yz\""),
             concat!(
                 "app.config[\"JWT_SECRET_KEY\"] = \"",
@@ -571,12 +613,12 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P2,
         scope: Scope::Js,
         pattern: r"\.(innerHTML|outerHTML)\s*=[^=]|dangerouslySetInnerHTML|document\.write\(",
-        unless: Some(r#"(=\s*["'`][^${}]*["'`]\s*;?\s*$|DOMPurify|sanitize)"#),
+        unless: Some(r#"(=\s*["'`][^${}]*["'`]\s*;?\s*$|DOMPurify|(^|[^n])sanitize)"#),
         validate: None,
         message: "HTML sink without sanitizing",
         why: "Writing data as HTML runs any script it contains (XSS).",
         fix: "Use textContent, or sanitize with DOMPurify first.",
-        bad: &["el.innerHTML = msg;"],
+        bad: &["el.innerHTML = msg;", "el.innerHTML = unsanitized;"],
         good: &[
             "el.textContent = msg;",
             "el.innerHTML = \"\";",
@@ -588,7 +630,7 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::Py,
         pattern: r"\b(open|send_file|send_from_directory|urlopen|requests\.(get|post|put|delete|request)|httpx\.(get|post))\([^)]*request\.(args|form|values|json|GET|POST|query_params)",
-        unless: Some(r"(?i)(safe|saniti[sz]|secure_filename|allow)"),
+        unless: Some(r"(?i)((^|[^n])(safe|saniti[sz])|secure_filename|allow)"),
         validate: None,
         message: "File path or URL taken straight from the request",
         why: "Request data used as a path reads arbitrary files (path traversal); used as a URL it reaches internal services (SSRF).",
@@ -596,6 +638,7 @@ pub static RULES: &[Rule] = &[
         bad: &[
             "return send_file(request.args[\"name\"])",
             "requests.get(request.args.get(\"url\"))",
+            "return send_file(request.args[\"name\"])  # unsafe",
         ],
         good: &["return send_file(SAFE_FILES[name])"],
     },
@@ -604,12 +647,16 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::Js,
         pattern: r"\b(readFile|readFileSync|createReadStream|sendFile|fetch|got|axios\.(get|post)|http\.get)\(\s*[^)]*req\.(query|params|body)",
-        unless: Some(r"(?i)(safe|saniti[sz]|basename|allow)"),
+        unless: Some(r"(?i)((^|[^n])(safe|saniti[sz])|basename|allow)"),
         validate: None,
         message: "File path or URL taken straight from the request",
         why: "Request data used as a path reads arbitrary files; used as a URL it reaches internal services (SSRF).",
         fix: "Validate against an allow-list, or resolve the path and check it stays under the base directory.",
-        bad: &["res.sendFile(req.query.file)", "fetch(req.body.url)"],
+        bad: &[
+            "res.sendFile(req.query.file)",
+            "fetch(req.body.url)",
+            "fetch(unsafeUrl(req.body.url))",
+        ],
         good: &["res.sendFile(path.join(PUBLIC, safeName(req.query.file)), { root: PUBLIC })"],
     },
     Rule {
@@ -756,12 +803,15 @@ pub static RULES: &[Rule] = &[
             r"(innerHTML\s*=|dangerouslySetInnerHTML|document\.write\(|Markup\(|mark_safe\()[^;\n]*",
             llm_out!()
         ),
-        unless: Some(r"DOMPurify|sanitize|escape"),
+        unless: Some(r"DOMPurify|(^|[^n])(sanitize|escape)"),
         validate: None,
         message: "LLM output rendered as HTML",
         why: "Injected instructions can make the model emit script tags or exfiltration links (LLM05).",
         fix: "Render as text, or sanitize the Markdown/HTML before display.",
-        bad: &["div.innerHTML = completion.choices[0].message.content"],
+        bad: &[
+            "div.innerHTML = completion.choices[0].message.content",
+            "div.innerHTML = unescape(completion.choices[0].message.content)",
+        ],
         good: &["div.textContent = completion.choices[0].message.content"],
     },
     Rule {
@@ -854,12 +904,16 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P2,
         scope: Scope::Workflow,
         pattern: r#"^\s*-?\s*uses:\s*["']?[A-Za-z0-9_.-]+/[^@\s"']+@"#,
-        unless: Some(r"@[0-9a-f]{40}\b"),
+        // The SHA must be the ref itself: a comment such as `# was @<sha>` hid an unpinned action.
+        unless: Some(r#"uses:\s*["']?[^@\s"']+@[0-9a-f]{40}\b"#),
         validate: None,
         message: "Action not pinned to a commit SHA",
         why: "A moved tag can ship malicious code into your pipeline (tj-actions/changed-files, 2025).",
         fix: "Pin to the full 40-character commit SHA and keep the tag in a comment.",
-        bad: &["      - uses: tj-actions/changed-files@v45"],
+        bad: &[
+            "      - uses: tj-actions/changed-files@v45",
+            "      - uses: evil/action@main # was @08eba0b27e820071cde6df949e0beb9ba4906955",
+        ],
         good: &["      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4"],
     },
     Rule {
@@ -1015,7 +1069,7 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P2,
         scope: Scope::PyJs,
         pattern: r"\bre\.(compile|search|match|fullmatch|findall|sub)\([^)]*request\.(args|form|values|json|GET|POST)|new\s+RegExp\([^)]*req\.(query|params|body)",
-        unless: Some(r"(?i)escape"),
+        unless: Some(r"(?i)(^|[^n])escape"),
         validate: None,
         message: "Regular expression built from request data",
         why: "A crafted pattern can backtrack for minutes and stall the server (ReDoS), or match more than intended.",
@@ -1023,6 +1077,7 @@ pub static RULES: &[Rule] = &[
         bad: &[
             "pattern = re.compile(request.args[\"q\"])",
             "const re = new RegExp(req.query.q)",
+            "const re = new RegExp(unescape(req.query.q))",
         ],
         good: &["pattern = re.compile(re.escape(request.args[\"q\"]))"],
     },
@@ -1117,7 +1172,7 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::C,
         pattern: r"\b(gets|strcpy|strcat|wcscpy|wcscat|sprintf|vsprintf|stpcpy)\s*\(",
-        unless: Some(r"^\s*(//|/?\*)"),
+        unless: Some(C_COMMENT),
         validate: None,
         message: "Unbounded string function",
         why: "These copy until a terminator with no size limit, the classic stack and heap buffer overflow.",
@@ -1137,7 +1192,7 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::C,
         pattern: r"\bprintf\s*\(\s*[A-Za-z_][\w.\->\[\]]*\s*\)|\b(fprintf|dprintf|syslog)\s*\(\s*\w+\s*,\s*[A-Za-z_][\w.\->\[\]]*\s*\)",
-        unless: Some(r"^\s*(//|/?\*)"),
+        unless: Some(C_COMMENT),
         validate: None,
         message: "Format string taken from a variable",
         why: "If the variable holds %n or %x, printf reads or writes memory: a format-string exploit.",
@@ -1150,7 +1205,7 @@ pub static RULES: &[Rule] = &[
         severity: Severity::P1,
         scope: Scope::C,
         pattern: r#"\b(system|popen)\s*\(\s*[^"\s)]"#,
-        unless: Some(r"^\s*(//|/?\*)"),
+        unless: Some(C_COMMENT),
         validate: None,
         message: "Shell command from a variable",
         why: "The shell parses the whole string, so input can append its own commands.",
