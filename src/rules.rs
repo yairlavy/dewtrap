@@ -476,6 +476,47 @@ pub static RULES: &[Rule] = &[
             concat!("TEST_API_KEY = \"k3y", "-for-unit-tests-9q\""),
         ],
     },
+    Rule {
+        id: "SEC-012",
+        severity: Severity::P0,
+        scope: Scope::Any,
+        // Prefix and length as the providers issue them, so one is a token wherever it stands.
+        pattern: r"\b(hf_[A-Za-z]{34}|gsk_[A-Za-z0-9]{52}|xai-[A-Za-z0-9_]{80}|pplx-[A-Za-z0-9]{48}|r8_[A-Za-z0-9_-]{37}|lsv2_(pt|sk)_[0-9a-f]{32}_[0-9a-f]{10}|npm_[A-Za-z0-9]{36}|pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}|glpat-[A-Za-z0-9_-]{20,}|dop_v1_[0-9a-f]{64}|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|sbp_[a-z0-9]{40}|dapi[0-9a-f]{32}|xapp-[0-9]-[A-Z0-9]+-[0-9]+-[0-9a-f]{32,})",
+        unless: None,
+        validate: Some(not_fake),
+        message: "Access token of an AI, package-registry or hosting provider in source",
+        why: "These tokens run paid models (Hugging Face, Groq, xAI, Perplexity, Replicate, LangSmith), publish packages (npm, PyPI) or control projects (GitLab, DigitalOcean, SendGrid, Supabase, Databricks, Slack apps).",
+        fix: "Revoke the token at the provider and read it from an environment variable or secret store.",
+        bad: &[
+            concat!("login(token=\"hf_", "QwErTyUiOpAsDfGhJkLzXcVbNmQaWsEdRf\")"),
+            concat!(
+                "client = Groq(api_key=\"gsk_",
+                "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0u1V2w3X4y5Z6\")"
+            ),
+            concat!(
+                "//registry.npmjs.org/:_authToken=npm_",
+                "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+            ),
+            concat!(
+                "password = pypi-",
+                "AgEIcHlwaS5vcmcCJGE4ZjJiN2MxLTkwZDQtNGU2Yi04YzNhLTVkN2U5ZjFhM2I1Yw"
+            ),
+            concat!(
+                "git clone https://oauth2:glpat-",
+                "x7Kp2mQ9vR4tW8yZ3nBc@gitlab.com/a/b"
+            ),
+            concat!(
+                "sg = \"SG.",
+                "k3Jd8sLq0Vn5Rk2Wm7Tb9Y.c4Pz6Hf1Ju8Ge2Xa5Sd7Fg9Hj1Kl3Zx5Cv7Bn9Mq2We\""
+            ),
+        ],
+        good: &[
+            "login(token=os.environ[\"HF_TOKEN\"])",
+            concat!("login(token=\"hf_", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\")"),
+            "//registry.npmjs.org/:_authToken=${NPM_TOKEN}",
+            "def hf_hub_download_with_progress_and_retries(): pass",
+        ],
+    },
     // ---------- INJ: classic injection ----------
     Rule {
         id: "INJ-001",
