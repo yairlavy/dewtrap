@@ -1,4 +1,4 @@
-# Documentation site, published to GitHub Pages by .github/workflows/docs.yml.
+# Documentation site. No workflow publishes it.
 # Build locally from the repo root:
 #   cargo run --example rule_docs -- site/docs/rules
 #   pip install --require-hashes -r site/requirements.txt
