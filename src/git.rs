@@ -129,8 +129,15 @@ fn failure(args: &[&str], status: std::process::ExitStatus, stderr: &[u8]) -> St
         // git echoes ref and path names from the scanned repo: no terminal escapes from them.
         s => printable(s),
     };
-    let hint = if why.contains("lazy fetching disabled") || why.contains("transport '") {
-        " (a partial clone: dewtrap does not use the network, so fetch the missing objects first)"
+    // The words git has for an object that is not there, by version and command.
+    let missing = [
+        "bad file",
+        "unable to read",
+        "lazy fetching disabled",
+        "transport '",
+    ];
+    let hint = if missing.iter().any(|m| why.contains(m)) {
+        " (a damaged repository, or a partial clone: dewtrap does not use the network, so fetch the missing objects first)"
     } else {
         ""
     };
