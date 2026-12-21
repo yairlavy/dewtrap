@@ -129,7 +129,8 @@ impl Config {
         {
             return Err(err("it is a symlink, which could point anywhere".into()));
         }
-        let text = std::fs::read_to_string(path).map_err(|e| err(e.to_string()))?;
+        let bytes = crate::scan::read_settings(path).map_err(|e| err(e.to_string()))?;
+        let text = String::from_utf8(bytes).map_err(|_| err("not valid UTF-8".into()))?;
         let dir = path
             .parent()
             .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf);

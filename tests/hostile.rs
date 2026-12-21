@@ -164,6 +164,53 @@ fn symlinks_out_of_the_repo_are_not_followed_in_staged_and_diff_modes() {
 
 /// A symlink replaced by a regular file is a type change (T), which `--diff-filter=ACMR` used to drop.
 #[cfg(unix)]
+/// An ignore file or config that links to `/dev/zero` never ends. Each mode either refuses it or
+/// does without it, in bounded memory.
+#[cfg(target_os = "linux")]
+#[test]
+fn endless_ignore_and_config_files_are_not_read() {
+    use std::os::unix::fs::symlink;
+    let dir = repo("endless");
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/a.py"), "x = 1\n").unwrap();
+    commit_all(&dir, "base");
+    git(&dir, &["branch", "base"]);
+    std::fs::write(dir.join("sub/a.py"), "eval(x)\n").unwrap();
+    let limited = |args: &str| {
+        let bin = env!("CARGO_BIN_EXE_dewtrap");
+        let out = Command::new("sh")
+            .args([
+                "-c",
+                &format!("ulimit -v 4000000; exec timeout 20 '{bin}' {args}"),
+            ])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), stderr)
+    };
+    for name in [".gitignore", ".dewtrapignore", "sub/.dewtrapignore"] {
+        symlink("/dev/zero", dir.join(name)).unwrap();
+        for args in ["scan .", "scan sub/a.py"] {
+            let (code, stderr) = limited(args);
+            assert_eq!(code, Some(2), "{name} {args}: {stderr}");
+            assert!(
+                stderr.contains("not a regular file"),
+                "{name} {args}: {stderr}"
+            );
+        }
+        std::fs::remove_file(dir.join(name)).unwrap();
+    }
+    for name in [".dewtrapignore", ".dewtrap.toml"] {
+        symlink("/dev/zero", dir.join(name)).unwrap();
+    }
+    commit_all(&dir, "change");
+    let rss = peak_rss_kb(&dir, &["scan", "--diff", "base"]);
+    assert!(rss < 300_000, "{rss} KB");
+    let (code, stderr) = limited("scan --diff base");
+    assert_eq!(code, Some(1), "{stderr}");
+}
+
 #[test]
 fn symlink_replaced_by_a_file_is_scanned() {
     let dir = repo("typechange");
@@ -284,6 +331,29 @@ fn a_large_blob_in_a_change_is_not_read_into_memory() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     for (mode, kb) in [("staged", staged), ("diff", diff), ("history", history)] {
         assert!(kb < 128 << 10, "{mode}: peak RSS {kb} kB");
+    }
+}
+
+/// Every file was read before the first one was scanned, so memory grew with the tree; in the git
+/// modes, with the change.
+#[cfg(target_os = "linux")]
+#[test]
+fn memory_does_not_grow_with_the_number_of_files() {
+    let dir = repo("big-tree");
+    std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
+    commit_all(&dir, "init");
+    let line = format!("{}\n", "# comment ".repeat(100));
+    let text = line.repeat((1 << 20) / line.len());
+    for n in 0..100 {
+        std::fs::write(dir.join(format!("f{n}.txt")), format!("{text}n = {n}\n")).unwrap();
+    }
+    let tree = peak_rss_kb(&dir, &["scan"]);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    for (mode, kb) in [("tree", tree)] {
+        assert!(
+            kb < 80 << 10,
+            "{mode}: peak RSS {kb} kB for 100 MB of files"
+        );
     }
 }
 

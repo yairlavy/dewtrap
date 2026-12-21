@@ -467,6 +467,16 @@ fn diff_mode_uses_the_config_from_the_base() {
 /// A `.dewtrapignore` in a sub-directory counts in every mode, as it does in a directory scan:
 /// the git modes read only the root's, so the same content was clean in one mode and not in
 /// another. With a base, the nested file comes from the base like the root's.
+/// ripgrep's `.ignore` is not one of dewtrap's files: it hid findings from a directory scan only.
+#[test]
+fn a_ripgrep_ignore_file_hides_nothing() {
+    let dir = repo("rg-ignore");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    std::fs::write(dir.join(".ignore"), "*.py\n").unwrap();
+    let out = dewtrap(&dir, &["scan", "."]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
 #[test]
 fn nested_ignore_files_count_in_git_modes() {
     let dir = repo("ignore-nested");

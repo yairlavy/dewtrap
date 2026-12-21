@@ -515,7 +515,7 @@ pub fn run(
         .filter(|f| !changed.iter().any(|p| p.file == f.file))
         .chain(rescan(&sources))
         .collect();
-    left.sort_by(|a, b| (&a.file, a.line, a.rule_id).cmp(&(&b.file, b.line, b.rule_id)));
+    scan::sort(&mut left);
     Outcome::Applied(left)
 }
 
