@@ -49,7 +49,7 @@ pub enum Scope {
     Workflow,
     /// C and C++ sources and headers.
     C,
-    /// Shell scripts and Dockerfiles.
+    /// Shell scripts, shell startup files (`.envrc`, `.bashrc`) and Dockerfiles.
     Script,
     /// Config files: YAML, JSON, TOML, Terraform/HCL and `.env` files.
     Config,
@@ -82,8 +82,14 @@ impl Scope {
             Scope::C => matches!(ext, "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx"),
             Scope::Script => {
                 let lower = name.to_ascii_lowercase();
-                matches!(ext, "sh" | "bash" | "zsh" | "dockerfile" | "containerfile")
-                    || lower.starts_with("dockerfile")
+                matches!(
+                    ext,
+                    "sh" | "bash" | "zsh" | "ksh" | "dockerfile" | "containerfile"
+                ) || matches!(
+                    // Sourced by a shell; direnv runs a repository's `.envrc` on `cd`.
+                    name,
+                    ".envrc" | ".bashrc" | ".bash_profile" | ".zshrc" | ".profile"
+                ) || lower.starts_with("dockerfile")
                     || lower.starts_with("containerfile")
             }
             Scope::Config => {
@@ -515,7 +521,7 @@ pub static RULES: &[Rule] = &[
         id: "INJ-003",
         severity: Severity::P1,
         scope: Scope::Py,
-        pattern: r#"subprocess\.(run|call|check_call|check_output|Popen)\(([^()]|\([^()]*\))*shell\s*=\s*True|os\.(system|popen)\(\s*(f["']|[^"'\s)]|["'][^"']*["']\s*(\+|%|\.format))"#,
+        pattern: r#"subprocess\.(run|call|check_call|check_output|Popen)\(([^()]|\([^()]*\))*shell\s*=\s*True|^\s*shell\s*=\s*True\s*[,)]*\s*$|os\.(system|popen)\(\s*(f["']|[^"'\s)]|["'][^"']*["']\s*(\+|%|\.format))"#,
         unless: None,
         validate: None,
         message: "Shell command built from data",
@@ -527,6 +533,8 @@ pub static RULES: &[Rule] = &[
             // A call inside the arguments: the most common shape, missed while `[^)]*` stopped at it.
             "subprocess.run(\"ls {}\".format(d), shell=True)",
             "subprocess.call(build_cmd(x), stdout=PIPE, shell=True)",
+            // One argument per line, as Black formats a long call.
+            "    shell=True,",
         ],
         good: &["subprocess.run([\"ping\", host])", "os.system(\"clear\")"],
     },
@@ -946,7 +954,7 @@ pub static RULES: &[Rule] = &[
         id: "CICD-004",
         severity: Severity::P1,
         scope: Scope::Workflow,
-        pattern: r"\$\{\{\s*github\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|discussion\.(title|body)|pages\.\*\.page_name|commits\.\*\.(message|author\.(email|name))|head_commit\.message|head_commit\.author\.(email|name)|pull_request\.head\.(ref|label)|workflow_run\.head_branch)|(?P<pre>^\s*(-\s+)?(run|script)\s*:[^\n]*|^\s*([a-z./\x22'_][^\s:},]*|[A-Z_][A-Z0-9_]*=[^\s}]*)(\s[^\n}]*)?)\$\{\{\s*github\.head_ref\b",
+        pattern: r"\$\{\{([^}(]|\{[0-9]+\}|(?i:toJSON|fromJSON|format|join)\()*\bgithub\.event\.(issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|review_comment\.body|discussion\.(title|body)|pages(\.\*|\[[0-9]+\])\.page_name|(commits(\.\*|\[[0-9]+\])|head_commit|workflow_run\.head_commit)\.(message|(author|committer)\.(email|name))|pull_request\.head\.(ref|label)|workflow_run\.(head_branch|display_title))|(?P<pre>^\s*(-\s+)?(run|script)\s*:[^\n]*|^\s*([a-z./\x22'_][^\s:},]*|[A-Z_][A-Z0-9_]*=[^\s}]*)(\s[^\n}]*)?)\$\{\{\s*github\.head_ref\b",
         // Only UPPER_CASE env vars and concurrency groups are safe; run:/prompt: must still match.
         // `github.head_ref` (the branch name, attacker-chosen in a pull request) is everywhere in
         // `with:` inputs and concurrency groups, so it is matched only where the line itself
@@ -954,7 +962,8 @@ pub static RULES: &[Rule] = &[
         // starts like a command (lower-case word or `VAR=`) with no `key:` first and no `}}`
         // of an earlier expression before it. Still missed: block lines that start with an
         // upper-case word, `-`, `$`, `(` or `[`, and lines with another expression first.
-        unless: Some(r#"^\s*([A-Z_][A-Z0-9_]*|group)\s*:\s*["']?\$\{\{"#),
+        // An `if:` only becomes true or false.
+        unless: Some(r#"^\s*(-\s+)?([A-Z_][A-Z0-9_]*|group|if)\s*:\s*["']?\$\{\{"#),
         validate: None,
         message: "Untrusted event text expanded in the workflow",
         why: "Inside run: or an AI agent prompt, an issue title can inject shell commands or instructions.",
@@ -965,6 +974,10 @@ pub static RULES: &[Rule] = &[
             "          prompt: ${{ github.event.issue.body }}",
             "        run: echo \"${{ github.event.discussion.title }}\"",
             "          echo \"${{ github.event.commits.*.message }}\"",
+            // Not only right after the braces: behind a condition, and inside a function.
+            "        run: echo \"${{ github.event_name == 'issues' && github.event.issue.title }}\"",
+            "        run: echo '${{ toJSON(github.event.issue.body) }}'",
+            "        run: echo \"${{ format('{0}', github.event.commits[0].message) }}\"",
             "        run: git checkout ${{ github.head_ref }}",
             "          git push origin HEAD:${{ github.head_ref }}",
             "          BRANCH=${{ github.head_ref }}",
@@ -975,6 +988,8 @@ pub static RULES: &[Rule] = &[
             "          PR_TITLE: ${{ github.event.pull_request.title }}",
             "  group: \"${{ github.workflow }}-${{ github.event.pull_request.head.ref }}\"",
             "  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}",
+            "        run: echo ${{ contains(github.event.issue.title, 'bug') }}",
+            "      - if: ${{ github.event.comment.body == '/deploy' }}",
             "          ref: ${{ github.head_ref }}",
             "      curr_branch: ${{ github.head_ref || github.ref_name }}",
             "          HEAD_REF: ${{ github.head_ref }}",
@@ -1317,7 +1332,7 @@ pub static RULES: &[Rule] = &[
         id: "INJ-022",
         severity: Severity::P2,
         scope: Scope::Js,
-        pattern: r#"\b(spawn|spawnSync|execFile|execFileSync)\([^)]*\bshell\s*:\s*true"#,
+        pattern: r#"\b(spawn|spawnSync|execFile|execFileSync)\([^)]*\bshell\s*:\s*true|^\s*shell\s*:\s*true\s*,?\s*$"#,
         unless: None,
         validate: None,
         message: r#"spawn/execFile with shell: true"#,
@@ -1325,6 +1340,7 @@ pub static RULES: &[Rule] = &[
         fix: r#"Remove shell: true and pass arguments as an array."#,
         bad: &[
             r#"spawn(cmd, args, { shell: true });"#,
+            r#"    shell: true,"#,
             r#"execFileSync("grep", [q, f], {shell: true})"#,
         ],
         good: &[

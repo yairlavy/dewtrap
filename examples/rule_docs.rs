@@ -173,7 +173,10 @@ fn scope_text(s: Scope) -> (&'static str, &'static str) {
             "yaml",
         ),
         Scope::C => ("C and C++ sources and headers", "c"),
-        Scope::Script => ("Shell scripts and Dockerfiles", "sh"),
+        Scope::Script => (
+            "Shell scripts, shell startup files (`.envrc`, `.bashrc`) and Dockerfiles",
+            "sh",
+        ),
         Scope::Config => (
             "Config files: YAML, JSON, TOML, Terraform/HCL and `.env`",
             "text",
@@ -215,14 +218,16 @@ fn fence(lines: &[&str], lang: &str) -> String {
     format!("{ticks}{lang}\n{}\n{ticks}\n", body.join("\n"))
 }
 
-/// Control, bidi, zero-width and tag characters (what PRM-001 and PRM-002 look for) as `\u{..}`.
+/// Control, bidi, invisible and look-alike characters (what the PRM rules look for) as `\u{..}`.
 fn visible(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\t' => c.to_string(),
             c if c.is_control()
                 || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}') =>
+                    | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{115f}' | '\u{1160}'
+                    | '\u{180e}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}' | '\u{ff21}'..='\u{ff5a}'
+                    | '\u{ffa0}' | '\u{1d400}'..='\u{1d7ff}' | '\u{e0000}'..='\u{e01ef}') =>
             {
                 format!("\\u{{{:x}}}", c as u32)
             }
