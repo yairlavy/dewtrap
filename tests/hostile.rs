@@ -162,8 +162,6 @@ fn symlinks_out_of_the_repo_are_not_followed_in_staged_and_diff_modes() {
     );
 }
 
-/// A symlink replaced by a regular file is a type change (T), which `--diff-filter=ACMR` used to drop.
-#[cfg(unix)]
 /// An ignore file or config that links to `/dev/zero` never ends. Each mode either refuses it or
 /// does without it, in bounded memory.
 #[cfg(target_os = "linux")]
@@ -211,6 +209,8 @@ fn endless_ignore_and_config_files_are_not_read() {
     assert_eq!(code, Some(1), "{stderr}");
 }
 
+/// A symlink replaced by a regular file is a type change (T), which `--diff-filter=ACMR` used to drop.
+#[cfg(unix)]
 #[test]
 fn symlink_replaced_by_a_file_is_scanned() {
     let dir = repo("typechange");

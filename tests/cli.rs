@@ -464,9 +464,6 @@ fn diff_mode_uses_the_config_from_the_base() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("INJ-005"));
 }
 
-/// A `.dewtrapignore` in a sub-directory counts in every mode, as it does in a directory scan:
-/// the git modes read only the root's, so the same content was clean in one mode and not in
-/// another. With a base, the nested file comes from the base like the root's.
 /// ripgrep's `.ignore` is not one of dewtrap's files: it hid findings from a directory scan only.
 #[test]
 fn a_ripgrep_ignore_file_hides_nothing() {
@@ -477,6 +474,9 @@ fn a_ripgrep_ignore_file_hides_nothing() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
 }
 
+/// A `.dewtrapignore` in a sub-directory counts in every mode, as it does in a directory scan:
+/// the git modes read only the root's, so the same content was clean in one mode and not in
+/// another. With a base, the nested file comes from the base like the root's.
 #[test]
 fn nested_ignore_files_count_in_git_modes() {
     let dir = repo("ignore-nested");
@@ -999,8 +999,6 @@ fn history_finds_a_secret_removed_later_and_a_range_limits_it() {
     }
 }
 
-/// A range's history scan reads the config from its base, as --diff does: the commits under
-/// review cannot turn off the rules that scan them.
 /// A line that only a merge commit added is in no parent's diff. What a branch added is reported
 /// for the branch's own commit, once.
 #[test]
@@ -1052,6 +1050,8 @@ fn history_finds_lines_that_only_a_merge_added() {
     assert_eq!(got, want);
 }
 
+/// A range's history scan reads the config from its base, as --diff does: the commits under
+/// review cannot turn off the rules that scan them.
 #[test]
 fn history_range_uses_the_config_from_the_base() {
     let dir = repo("history-config");
