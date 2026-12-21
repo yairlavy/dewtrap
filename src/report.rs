@@ -140,29 +140,33 @@ pub(crate) fn not_a_command(line: String) -> String {
     line
 }
 
-/// Control characters (C0, DEL, C1), bidi overrides and isolates, the Unicode line separators, and
-/// characters that show nothing: zero-width ones, Hangul fillers, variation selectors (all but
-/// U+FE0F, which many emoji end with) and the tag block, which spells out ASCII that a model
-/// reads. [`printable`] and [`json_safe`] never let one through raw.
+/// Control characters (C0, DEL, C1), the Unicode line separators, and characters that show nothing
+/// or reorder what is shown: all of Unicode's Default_Ignorable_Code_Point (zero-width and bidi
+/// characters, Hangul fillers, variation selectors, the tag block that spells out ASCII for a model),
+/// the interlinear marks and the blank Braille cell. Only U+FE0F may pass, which many emoji end with.
+/// [`printable`] and [`json_safe`] never let one through raw.
 fn misleads(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{202a}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{ad}'
-                | '\u{115f}'
-                | '\u{1160}'
-                | '\u{180e}'
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
                 | '\u{200b}'..='\u{200f}'
-                | '\u{2060}'..='\u{2064}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{2800}'
                 | '\u{3164}'
                 | '\u{fe00}'..='\u{fe0e}'
                 | '\u{feff}'
                 | '\u{ffa0}'
-                | '\u{e0000}'..='\u{e01ef}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
         )
 }
 
@@ -512,7 +516,12 @@ mod tests {
             .chars()
             .map(|c| char::from_u32(0xe0000 + c as u32).unwrap())
             .collect();
-        let hidden = format!("{tags}\u{200b}\u{e0101}\u{3164}");
+        // Written out, not asked of `misleads`: a character that it forgets must fail here.
+        let invisible = "\u{7f}\u{9b}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{180b}\u{180e}\
+            \u{200b}\u{200c}\u{200d}\u{200e}\u{200f}\u{202a}\u{202e}\u{2060}\u{2063}\u{2065}\u{2066}\
+            \u{2069}\u{206a}\u{206f}\u{2800}\u{3164}\u{fe00}\u{fe0e}\u{feff}\u{ffa0}\u{fff9}\u{fffb}\
+            \u{1bca0}\u{1d173}\u{e0001}\u{e0101}\u{e01ef}";
+        let hidden = format!("{tags}{invisible}");
         let found = Engine::new().scan(&Source {
             path: format!("a{hidden}.py"),
             text: format!("eval(x) # ##[stop-commands]t {hidden}\n"),
@@ -526,7 +535,8 @@ mod tests {
             sarif(&found),
             json_out.clone(),
         ] {
-            assert!(!out.chars().any(|c| c != '\n' && misleads(c)), "{out:?}");
+            let raw: Vec<char> = hidden.chars().filter(|&c| out.contains(c)).collect();
+            assert!(raw.is_empty(), "{raw:?} in {out:?}");
             assert!(!out.contains("##["), "{out}");
         }
         // The JSON still means the same text, characters outside the BMP included.
