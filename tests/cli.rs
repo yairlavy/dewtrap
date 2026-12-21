@@ -119,6 +119,52 @@ fn baseline_hides_known_findings() {
     );
 }
 
+/// A change that adds its own finding's fingerprint to the baseline does not hide it: with a base,
+/// the baseline is read from there, like the config and the ignore files.
+#[test]
+fn diff_and_history_use_the_baseline_from_the_base() {
+    let dir = repo("baseline-base");
+    std::fs::write(dir.join("old.py"), "x = 1\n").unwrap();
+    std::fs::write(dir.join("known.txt"), "").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    git(&dir, &["branch", "base"]);
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    for name in ["known.txt", "added.txt", "job.txt"] {
+        let out = dewtrap(&dir, &["scan", "a.py", "--write-baseline", name]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    git(&dir, &["add", "a.py", "known.txt", "added.txt"]);
+    git(&dir, &["commit", "-qm", "change"]);
+    for mode in ["--diff=base", "--history=base..HEAD"] {
+        for name in ["known.txt", "added.txt"] {
+            let out = dewtrap(&dir, &["scan", mode, "--baseline", name]);
+            assert_eq!(out.status.code(), Some(1), "{mode} {name}: {out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("using the base version"), "{stderr}");
+        }
+        // Not in git, so made by the user or the CI job: read from disk. So is one with no base.
+        let out = dewtrap(&dir, &["scan", mode, "--baseline", "job.txt"]);
+        assert_eq!(out.status.code(), Some(0), "{mode}: {out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("base version"));
+        // The path is the user's, relative to the working directory, not to the repo's root.
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let out = dewtrap(&sub, &["scan", mode, "--baseline", "../known.txt"]);
+        assert_eq!(out.status.code(), Some(1), "{mode}: {out:?}");
+    }
+    let out = dewtrap(&dir, &["scan", "a.py", "--baseline", "known.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // Once the baseline is in the base it counts.
+    git(&dir, &["branch", "-f", "base"]);
+    std::fs::write(dir.join("a.py"), "x = 1\neval(x)\n").unwrap();
+    git(&dir, &["commit", "-qam", "move"]);
+    let out = dewtrap(&dir, &["scan", "--diff=base~1", "--baseline", "known.txt"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let out = dewtrap(&dir, &["scan", "--diff=base", "--baseline", "known.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
 #[test]
 fn ignore_file_and_hook_install() {
     let dir = repo("hook");

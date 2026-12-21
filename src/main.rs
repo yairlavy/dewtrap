@@ -286,8 +286,12 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
         );
         return Ok(ExitCode::SUCCESS);
     }
+    let base = args
+        .diff
+        .as_deref()
+        .or(args.history.as_deref().and_then(base_of));
     let known = match &args.baseline {
-        Some(path) => std::fs::read_to_string(path)
+        Some(path) => read_baseline(path, base)
             .with_context(|| format!("cannot read baseline {}", path.display()))?,
         None => String::new(),
     };
@@ -356,13 +360,53 @@ fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// The base of a `--history` range (`base..HEAD`), if it is one.
+fn base_of(spec: &str) -> Option<&str> {
+    let (base, _) = spec.split_once("..")?;
+    (!base.is_empty()).then_some(base)
+}
+
+/// The fingerprints file. With a base (--diff, a --history range) a file that git tracks is read
+/// where HEAD forked from it, like the config and the ignore files: the change under review must
+/// not be able to add its own findings to the baseline.
+fn read_baseline(path: &Path, base: Option<&str>) -> Result<String> {
+    let on_disk = std::fs::read_to_string(path);
+    let Some(base) = base else {
+        return Ok(on_disk?);
+    };
+    let root = git::root()?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let inside = parent.canonicalize().ok().and_then(|dir| {
+        let rel = dir.strip_prefix(root.canonicalize().ok()?).ok()?;
+        let rel = rel.join(path.file_name()?);
+        Some(rel.to_str()?.replace(std::path::MAIN_SEPARATOR, "/"))
+    });
+    let Some(name) = inside else {
+        return Ok(on_disk?);
+    };
+    let at_base = git::file_at(&root, &git::fork(&root, base)?, &name);
+    if at_base.is_none() && git::file_at(&root, "HEAD", &name).is_none() {
+        return Ok(on_disk?); // not in git: made by the user or the CI job
+    }
+    let at_base = String::from_utf8_lossy(&at_base.unwrap_or_default()).into_owned();
+    if on_disk.ok().as_ref() != Some(&at_base) {
+        eprintln!(
+            "dewtrap: warning: baseline {} differs from the base ({base}); using the base version",
+            report::printable(&name)
+        );
+    }
+    Ok(at_base)
+}
+
 /// Findings on the lines each commit in `spec` added, newest commit first. For a range
 /// (`base..HEAD`) the config comes from the base, as in --diff: the commits under review must not
 /// turn off the rules that scan them. A single rev uses the working tree's config, as --staged does.
 fn history(args: &ScanArgs, engine: &Engine, spec: &str) -> Result<(Vec<Finding>, Option<Config>)> {
     let root = git::root()?;
-    let base = spec.split_once("..").map(|(base, _)| base);
-    let base = base.filter(|b| !b.is_empty());
+    let base = base_of(spec);
     let config = match base {
         Some(base) => load_base_config(args, &root, base)?,
         None => load_config(args, &root)?,
