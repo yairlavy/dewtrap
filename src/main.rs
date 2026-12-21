@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use dewtrap::config::Config;
-use dewtrap::rules::{RULES, Severity};
+use dewtrap::rules::{RULES, Rule, Severity};
 use dewtrap::scan::{self, Engine, Finding, Source};
 use dewtrap::{fix, git, report};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -160,24 +160,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Scan(args) => scan_cmd(&args),
         Command::Rules => {
-            for r in RULES {
-                println!("{:<9} {:?}  {}", r.id, r.severity, r.message);
-            }
+            let line = |r: &Rule| format!("{:<9} {:?}  {}\n", r.id, r.severity, r.message);
+            to_stdout(&RULES.iter().map(line).collect::<String>())?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Explain { rule_id } => {
             let Some(r) = RULES.iter().find(|r| r.id.eq_ignore_ascii_case(&rule_id)) else {
                 bail!("cannot explain {rule_id}: no such rule; `dewtrap rules` lists them");
             };
-            println!(
-                "{} ({:?}) {}\n\nWhy: {}\nFix: {}",
-                r.id, r.severity, r.message, r.why, r.fix
-            );
-            println!(
-                "\nFlagged:\n  {}\nFine:\n  {}",
+            to_stdout(&format!(
+                "{} ({:?}) {}\n\nWhy: {}\nFix: {}\n\nFlagged:\n  {}\nFine:\n  {}\n",
+                r.id,
+                r.severity,
+                r.message,
+                r.why,
+                r.fix,
                 r.bad.join("\n  "),
                 r.good.join("\n  ")
-            );
+            ))?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Hook {
@@ -338,13 +338,24 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
                 .with_context(|| format!("cannot write report {}", path.display()))?;
             eprintln!("{}", report::summary(&findings));
         }
-        None => print!("{out}"),
+        None => to_stdout(&out)?,
     }
     Ok(if fails(&findings, fail_on) {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Prints to stdout. A reader that stops early (`| head`) is not an error: `print!` panicked there
+/// and turned the exit code into 101.
+fn to_stdout(text: &str) -> Result<()> {
+    use std::io::{ErrorKind, Write};
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e).context("cannot write to stdout"),
+        _ => Ok(()),
+    }
 }
 
 /// Writes a report or a baseline, but never through a symlink: the scanned repo can hold a

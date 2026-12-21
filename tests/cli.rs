@@ -796,6 +796,27 @@ fn diff_ref_that_looks_like_an_option_is_rejected() {
     }));
 }
 
+/// `dewtrap scan . | head`: the reader closing the pipe is not a crash, and the exit code stands.
+#[test]
+fn a_closed_stdout_is_not_a_panic() {
+    let dir = repo("closed-stdout");
+    std::fs::write(dir.join("a.py"), "eval(x)\n".repeat(900)).unwrap();
+    for (args, code) in [(&["scan"][..], 1), (&["scan", "--format", "json"], 1)] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dewtrap"))
+            .args(args)
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let out = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        assert_eq!(out.status.code(), Some(code), "{stderr}");
+    }
+}
+
 #[test]
 fn a_missing_path_is_an_error_not_a_clean_scan() {
     let dir = repo("missing-path");
