@@ -215,7 +215,7 @@ fn load_base_config(args: &ScanArgs, root: &Path, base: &str) -> Result<Option<C
     }
     let name = ".dewtrap.toml";
     let at_base = git::file_at_fork(root, base, name)?;
-    if scan::read_settings(&root.join(name)).ok() != at_base {
+    if std::fs::read(root.join(name)).ok() != at_base {
         eprintln!(
             "dewtrap: warning: {name} differs from the base ({base}); using the base version"
         );

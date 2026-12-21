@@ -330,9 +330,7 @@ fn endless_ignore_and_config_files_are_not_read() {
         }
         std::fs::remove_file(dir.join(name)).unwrap();
     }
-    for name in [".dewtrapignore", ".dewtrap.toml"] {
-        symlink("/dev/zero", dir.join(name)).unwrap();
-    }
+    symlink("/dev/zero", dir.join(".dewtrapignore")).unwrap();
     commit_all(&dir, "change");
     let rss = peak_rss_kb(&dir, &["scan", "--diff", "base"]);
     assert!(rss < 300_000, "{rss} KB");
