@@ -206,6 +206,19 @@ fn load_config(args: &ScanArgs, start: &Path) -> Result<Option<Config>> {
     Ok(config)
 }
 
+/// Whether the file at `path` is not what the base has (`None`: no such file). Reads at most one byte
+/// more than the base's copy: in a change under review it can be a link to `/dev/zero`.
+fn differs(path: &Path, at_base: Option<&[u8]>) -> bool {
+    use std::io::Read;
+    let cap = at_base.map_or(0, <[u8]>::len) as u64 + 1;
+    let read = |file: std::fs::File| {
+        let mut bytes = Vec::new();
+        file.take(cap).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    std::fs::File::open(path).ok().and_then(read).as_deref() != at_base
+}
+
 /// The two ends of the change under review.
 #[derive(Clone, Copy)]
 struct Change<'a> {
@@ -227,7 +240,7 @@ fn load_base_config(
     }
     let name = ".dewtrap.toml";
     let at_base = git::file_at(root, &git::fork(root, base, tip)?, name);
-    if std::fs::read(root.join(name)).ok() != at_base {
+    if differs(&root.join(name), at_base.as_deref()) {
         eprintln!(
             "dewtrap: warning: {name} differs from the base ({base}); using the base version"
         );
@@ -404,15 +417,10 @@ const MAX_BASELINE_BYTES: u64 = 64 << 20;
 /// must not be able to add its own findings to the baseline.
 fn read_baseline(path: &Path, change: Option<Change<'_>>) -> Result<String> {
     use std::io::Read;
-    // The file on disk can be a link to `/dev/zero`, in a change under review as well.
-    let on_disk = |cap: u64| -> Result<Vec<u8>> {
+    let whole = || {
         let mut bytes = Vec::new();
         let file = std::fs::File::open(path)?;
-        file.take(cap + 1).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let whole = || {
-        let bytes = on_disk(MAX_BASELINE_BYTES)?;
+        file.take(MAX_BASELINE_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_BASELINE_BYTES {
             bail!("larger than 64 MiB");
         }
@@ -443,7 +451,7 @@ fn read_baseline(path: &Path, change: Option<Change<'_>>) -> Result<String> {
         return whole(); // not in git: made by the user or the CI job
     }
     let at_base = at_base.unwrap_or_default();
-    if on_disk(at_base.len() as u64).ok().as_ref() != Some(&at_base) {
+    if differs(path, Some(&at_base)) {
         eprintln!(
             "dewtrap: warning: baseline {} differs from the base ({base}); using the base version",
             report::printable(&name)
