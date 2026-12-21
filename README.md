@@ -14,7 +14,7 @@
   <a href="#coding-agents"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Gemini CLI supported" src="https://img.shields.io/badge/Gemini%20CLI-supported-8A2BE2"></a>
-  <a href="#rules"><img alt="138 rules" src="https://img.shields.io/badge/rules-138-informational"></a>
+  <a href="#rules"><img alt="139 rules" src="https://img.shields.io/badge/rules-139-informational"></a>
 </p>
 
 **Catch the bugs AI-era code ships with, before they land.** dewtrap finds prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code.
@@ -331,8 +331,9 @@ The extension in [`editors/vscode/`](editors/vscode/) shows findings in the Prob
 | `AGT-001` | P1 | Agent given a shell or code-execution tool |
 | `AGT-002` | P1 | Agent runs with permission checks turned off |
 | `AGT-003` | P2 | Agent or tool flag that allows dangerous actions |
-| `PRM-001` | P0 | Hidden bidirectional or tag Unicode character |
-| `PRM-002` | P2 | Zero-width character |
+| `PRM-001` | P0 | Hidden bidirectional, tag or variation-selector Unicode character |
+| `PRM-002` | P2 | Zero-width or invisible character |
+| `PRM-003` | P1 | Python source written so that it reads as something else |
 | `CICD-001` | P2 | Action not pinned to a commit SHA |
 | `CICD-002` | P2 | pull_request_target trigger |
 | `CICD-003` | P1 | Workflow token has write-all permissions |
