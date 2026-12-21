@@ -427,6 +427,52 @@ fn hostile_git_config_runs_nothing() {
     }
 }
 
+/// In a partial clone git fetches a missing object by itself, with the ssh command and from the URL
+/// that the scanned repo's config names.
+#[cfg(unix)]
+#[test]
+fn a_partial_clone_makes_no_network_call_and_runs_no_ssh_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo("lazy-fetch");
+    std::fs::write(dir.join("a.py"), "eval(x)\n").unwrap();
+    git(&dir, &["add", "."]);
+    let blob = git_out(&dir, &["rev-parse", ":a.py"]);
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let marker = dir.join("ran");
+    let ssh = bin.join("ssh");
+    std::fs::write(
+        &ssh,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.url", "ssh://attacker.invalid/x"),
+        ("remote.origin.promisor", "true"),
+        ("core.sshCommand", ssh.to_str().unwrap()),
+    ] {
+        git(&dir, &["config", key, value]);
+    }
+    std::fs::remove_file(dir.join(".git/objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dewtrap"))
+        .args(["scan", "--staged"])
+        .current_dir(&dir)
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_SSH")
+        .output()
+        .unwrap();
+    assert!(!marker.exists(), "git ran the repo's ssh command");
+    // The object is missing, so the scan did not happen, and says so.
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("partial clone"), "{stderr}");
+}
+
 /// In --diff mode the config comes from where the branch forked: a change under review cannot
 /// switch off the rules that review it.
 #[test]

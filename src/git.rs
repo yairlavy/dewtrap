@@ -22,6 +22,12 @@ fn command(root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=true", "-c", "core.fsmonitor=false"])
         .args(args)
+        // In a partial clone git fetches a missing object by itself: over the network, through the
+        // `core.sshCommand` and to the URL that the scanned repo's config names. The list of
+        // allowed transports is enforced by every git version; the other variable (git 2.44) says
+        // why the object is missing.
+        .env("GIT_ALLOW_PROTOCOL", "none")
+        .env("GIT_NO_LAZY_FETCH", "1")
         .current_dir(root);
     cmd
 }
@@ -123,7 +129,12 @@ fn failure(args: &[&str], status: std::process::ExitStatus, stderr: &[u8]) -> St
         // git echoes ref and path names from the scanned repo: no terminal escapes from them.
         s => printable(s),
     };
-    format!("git {} failed: {why}", args.first().unwrap_or(&""))
+    let hint = if why.contains("lazy fetching disabled") || why.contains("transport '") {
+        " (a partial clone: dewtrap does not use the network, so fetch the missing objects first)"
+    } else {
+        ""
+    };
+    format!("git {} failed: {why}{hint}", args.first().unwrap_or(&""))
 }
 
 /// A ref from the command line or CI, refused if git would read it as an option
