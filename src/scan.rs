@@ -250,11 +250,6 @@ impl Engine {
     }
 }
 
-/// The order of every report: by file, line and rule.
-pub fn sort(findings: &mut [Finding]) {
-    findings.sort_by(|a, b| (&a.file, a.line, a.rule_id).cmp(&(&b.file, b.line, b.rule_id)));
-}
-
 /// A line that holds a secret is redacted in every finding on it, not only in the secret rule's
 /// own: `get(url, verify=False, headers={"Authorization": "Bearer ghp_..."})` is also a WEB-001
 /// finding, and its snippet printed the token in every report. `findings` are in line order.
@@ -362,6 +357,11 @@ fn span(rule: &Rule, line: &str, start: usize, end: usize) -> Option<(usize, usi
     let first = line[indent.min(start)..start].chars().count();
     let len = line[start..end].chars().count().max(1);
     (first < SNIPPET_CHARS).then(|| (first, len.min(SNIPPET_CHARS - first)))
+}
+
+/// The order of every report: by file, line and rule.
+pub fn sort(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| (&a.file, a.line, a.rule_id).cmp(&(&b.file, b.line, b.rule_id)));
 }
 
 /// Longest snippet kept, in chars.
