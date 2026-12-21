@@ -870,14 +870,26 @@ pub static RULES: &[Rule] = &[
         id: "AGT-002",
         severity: Severity::P1,
         scope: Scope::Any,
-        pattern: r"--dangerously-skip-permissions|dangerouslySkipPermissions|bypassPermissions|auto_approve\s*[=:]\s*(True|true)", // dewtrap:ignore rule example
+        // Claude Code; Codex; Gemini CLI, Copilot CLI and Codex (`--yolo`); Amazon Q; VS Code.
+        pattern: r#"--dangerously-skip-permissions|dangerouslySkipPermissions|bypassPermissions|auto_approve\s*[=:]\s*(True|true)|--dangerously-bypass-approvals-and-sandbox|\bdanger-full-access\b|\b(codex|gemini|copilot)\s([^|;&]*\s)?--yolo\b|--approval-mode[=\s]+yolo\b|--allow-all-tools\b|--trust-all-tools\b|\bchat\.tools\.(global\.)?autoApprove["']?\s*:\s*true\b"#, // dewtrap:ignore rule example
         unless: None,
         validate: None,
         message: "Agent runs with permission checks turned off",
         why: "Every tool call then runs without a human check, including destructive ones.",
         fix: "Allow-list the specific tools and commands the agent needs.",
-        bad: &["claude -p \"$TASK\" --dangerously-skip-permissions"], // dewtrap:ignore rule example
-        good: &["claude -p \"$TASK\" --allowedTools \"Read,Grep\""],
+        bad: &[
+            "claude -p \"$TASK\" --dangerously-skip-permissions", // dewtrap:ignore rule example
+            "codex exec --dangerously-bypass-approvals-and-sandbox \"$TASK\"", // dewtrap:ignore rule example
+            "sandbox_mode = \"danger-full-access\"", // dewtrap:ignore rule example
+            "gemini -p \"$TASK\" --yolo",            // dewtrap:ignore rule example
+            "copilot -p \"$TASK\" --allow-all-tools", // dewtrap:ignore rule example
+            "\"chat.tools.global.autoApprove\": true,", // dewtrap:ignore rule example
+        ],
+        good: &[
+            "claude -p \"$TASK\" --allowedTools \"Read,Grep\"",
+            "codex exec --sandbox workspace-write \"$TASK\"",
+            "\"chat.tools.global.autoApprove\": false,",
+        ],
     },
     // ---------- PRM: prompt and text hygiene ----------
     Rule {
