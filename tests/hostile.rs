@@ -348,8 +348,10 @@ fn memory_does_not_grow_with_the_number_of_files() {
         std::fs::write(dir.join(format!("f{n}.txt")), format!("{text}n = {n}\n")).unwrap();
     }
     let tree = peak_rss_kb(&dir, &["scan"]);
+    git(&dir, &["add", "-A"]);
+    let staged = peak_rss_kb(&dir, &["scan", "--staged"]);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    for (mode, kb) in [("tree", tree)] {
+    for (mode, kb) in [("tree", tree), ("staged", staged)] {
         assert!(
             kb < 80 << 10,
             "{mode}: peak RSS {kb} kB for 100 MB of files"
@@ -583,11 +585,12 @@ fn hostile_file_names_in_directory_mode() {
 #[cfg(unix)]
 #[test]
 fn hostile_file_names_in_staged_and_diff_modes() {
-    let (dir, _) = hostile_names_repo("names-git");
+    let (dir, raw_name) = hostile_names_repo("names-git");
     git(&dir, &["add", "-A"]);
     let mut want: Vec<String> = NAMES.iter().map(ToString::to_string).collect();
+    // A name that is not UTF-8 was left out of every git mode without a word.
+    want.extend(raw_name.then(|| "bad\u{fffd}.py".to_string()));
     want.sort();
-    // shortcut: the non-UTF-8 name is skipped in git modes (see git::parse_diff).
     assert_eq!(files(&json(&dir, &["scan", "--staged"])), want);
     git(&dir, &["commit", "-qm", "names"]);
     assert_eq!(files(&json(&dir, &["scan", "--diff", "main"])), want);
@@ -598,7 +601,7 @@ fn hostile_file_names_in_staged_and_diff_modes() {
 #[cfg(unix)]
 #[test]
 fn hostile_file_names_in_history() {
-    let (dir, _) = hostile_names_repo("names-history");
+    let (dir, raw_name) = hostile_names_repo("names-history");
     commit_all(&dir, "names");
     for n in NAMES {
         std::fs::remove_file(dir.join(n)).unwrap();
@@ -609,8 +612,9 @@ fn hostile_file_names_in_history() {
     }
     commit_all(&dir, "remove names");
     let mut want: Vec<String> = NAMES.iter().map(ToString::to_string).collect();
+    // A name that is not UTF-8 was left out of every git mode without a word.
+    want.extend(raw_name.then(|| "bad\u{fffd}.py".to_string()));
     want.sort();
-    // shortcut: the non-UTF-8 name is skipped in git modes (see git::parse_diff).
     assert_eq!(files(&json(&dir, &["scan", "--history"])), want);
     assert_eq!(files(&json(&dir, &["scan", "--history=main..HEAD"])), want);
     let text = String::from_utf8(dewtrap(&dir, &["scan", "--history"]).stdout).unwrap();
@@ -622,7 +626,7 @@ fn hostile_file_names_in_history() {
     );
     assert_eq!(
         text.lines().filter(|l| l.starts_with(" --> ")).count(),
-        NAMES.len(),
+        want.len(),
         "{text}"
     );
 }

@@ -249,13 +249,18 @@ fn scan_cmd(args: &ScanArgs) -> Result<ExitCode> {
             Some(base) => git::Target::Since(base.clone()),
             None => git::Target::Staged,
         };
-        let sources = git::sources(&root, &target, |p| {
+        let keep = |p: &str| {
             !ignore.ignored(p)
                 && !config
                     .as_ref()
                     .is_some_and(|c| c.excluded(&root.join(p), false))
+        };
+        let mut findings = Vec::new();
+        git::sources(&root, &target, keep, |sources| {
+            findings.extend(engine.scan_all(sources));
         })?;
-        (engine.scan_all(&sources), config)
+        scan::sort(&mut findings); // a chunk of files at a time is sorted, not the whole
+        (findings, config)
     } else {
         // A mistyped path would otherwise scan nothing and report a clean result.
         for p in &args.paths {
