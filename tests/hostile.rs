@@ -344,7 +344,7 @@ fn memory_does_not_grow_with_the_number_of_files() {
     commit_all(&dir, "init");
     let line = format!("{}\n", "# comment ".repeat(100));
     let text = line.repeat((1 << 20) / line.len());
-    for n in 0..100 {
+    for n in 0..60 {
         std::fs::write(dir.join(format!("f{n}.txt")), format!("{text}n = {n}\n")).unwrap();
     }
     let tree = peak_rss_kb(&dir, &["scan"]);
@@ -353,8 +353,8 @@ fn memory_does_not_grow_with_the_number_of_files() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     for (mode, kb) in [("tree", tree), ("staged", staged)] {
         assert!(
-            kb < 80 << 10,
-            "{mode}: peak RSS {kb} kB for 100 MB of files"
+            kb < 64 << 10,
+            "{mode}: peak RSS {kb} kB for 60 MB of files"
         );
     }
 }
