@@ -182,11 +182,13 @@ impl Engine {
                 if counts[c] > MAX_FINDINGS_PER_RULE {
                     continue;
                 }
-                let Some(m) = self.patterns[i].find(line) else {
+                // The first match that is real, not only the first: a placeholder key must not hide a
+                // live one after it, on a line that in minified code can be the whole file.
+                let mut matches = self.patterns[i].find_iter(line);
+                let Some(m) = matches.find(|m| rule.validate.is_none_or(|v| v(m.as_str()))) else {
                     continue;
                 };
                 if self.unless[i].as_ref().is_some_and(|u| u.is_match(line))
-                    || rule.validate.is_some_and(|v| !v(m.as_str()))
                     || suppress::suppressed(line, rule.id, self.today, self.require_reason)
                 {
                     continue;
@@ -203,7 +205,7 @@ impl Engine {
                 // Where the reported code starts: after the `pre` group and any spaces, so the
                 // column, the caret and the redaction all point at the same character.
                 let start = self.pre[i]
-                    .and_then(|g| self.patterns[i].captures(line)?.get(g))
+                    .and_then(|g| self.patterns[i].captures_at(line, m.start())?.get(g))
                     .map_or(m.start(), |pre| pre.end());
                 let start =
                     start + (line[start..m.end()].len() - line[start..m.end()].trim_start().len());
@@ -802,6 +804,24 @@ mod tests {
         assert!(skipped(
             &[&b"\xff\xfe\0\0"[..], &b"a\0\0\0".repeat(100)].concat()
         ));
+    }
+
+    #[test]
+    fn a_placeholder_does_not_hide_the_real_secret_after_it() {
+        let e = Engine::new();
+        let fake = concat!("sk-", "abcdefghijklmnopqrstuvwxyz123456");
+        let real = concat!("sk-", "proj-4fJk2LmN8pQr5sTu7vWx9yZa1bCd3eFg");
+        let found = e.scan(&src("a.py", &format!("keys = [\"{fake}\", \"{real}\"]")));
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].rule_id, found[0].column), ("SEC-003", 49));
+        assert!(!found[0].snippet.contains("4fJk2"), "{}", found[0].snippet);
+        // Minified code is one line: the first `password:"..."` decided for the whole file.
+        let min = concat!(
+            "a={password:\"aaaaaaaaaa\"};b={password:\"",
+            "Sup3rS3cretVal9ue\"}"
+        );
+        assert_eq!(e.scan(&src("a.js", min))[0].rule_id, "SEC-006");
+        assert!(e.scan(&src("a.py", &format!("k = \"{fake}\""))).is_empty());
     }
 
     #[test]
