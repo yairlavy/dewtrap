@@ -588,6 +588,12 @@ fn every_mode_reports_the_same_findings_for_new_files() {
             "bare-cr.py".into(),
             format!("# dewtrap:ignore\r{line}").into_bytes(),
         ),
+        ("fake-bom.sh".into(), b"\xff\xfe\neval \"$cmd\"\n".to_vec()),
+        ("nul.sh".into(), b"#!/bin/sh\ne\0val \"$cmd\"\n".to_vec()),
+        (
+            "control.py".into(),
+            [&b"# "[..], &b"\x01".repeat(900), b"\n", line.as_bytes()].concat(),
+        ),
     ]);
     for (path, bytes) in &files {
         std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
@@ -632,6 +638,9 @@ fn every_mode_reports_the_same_findings_for_new_files() {
         "pkg/src.py",
         "no-newline.py",
         "bare-cr.py",
+        "fake-bom.sh",
+        "nul.sh",
+        "control.py",
     ] {
         let file = format!("\"file\":\"{odd}\"");
         assert!(

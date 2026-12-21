@@ -454,27 +454,68 @@ pub fn from_bytes(
     if bytes.len() > MAX_FILE_BYTES {
         return None;
     }
-    let text = match bytes {
-        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes)?,
-        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes)?,
+    // Control characters in a comment do not stop a script from running, so a file whose name or
+    // `#!` line promises code is scanned whatever its bytes look like. A binary magic number does
+    // stop it. Asked before decoding: a tree can hold many images.
+    let skip = || {
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
+        let code = applicable(&scope_path(&path, &head)) != applicable("a.txt");
+        if code && has_binary_magic(bytes) {
+            warn_not_scanned(&path, "a binary file with the name of a source file");
+        }
+        !code || has_binary_magic(bytes)
+    };
+    let utf16 = match bytes {
+        [0xff, 0xfe, rest @ ..] => Some(utf16(rest, u16::from_le_bytes)),
+        [0xfe, 0xff, rest @ ..] => Some(utf16(rest, u16::from_be_bytes)),
         // UTF-16 without a BOM is half NULs: decode it. A long file looked binary and was skipped,
         // a short one was read as UTF-8 with a NUL between any two letters, where no rule matches.
-        _ => match utf16_without_bom(bytes) {
-            Some(unit) => utf16(bytes, unit)?,
-            None if is_binary(bytes) => return None,
-            None => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                .into_owned(),
-        },
+        _ => utf16_without_bom(bytes).map(|unit| utf16(bytes, unit)),
+    };
+    let text = match utf16 {
+        Some((_, true)) if skip() => return None,
+        Some((text, _)) => text,
+        None if is_binary(bytes) && skip() => return None,
+        None => {
+            let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+            let mut text = String::from_utf8_lossy(body).into_owned();
+            // A shell drops NULs as it reads a script: `ev\0al "$x"` runs, and matched no rule.
+            if text.contains('\0') {
+                text.retain(|c| c != '\0');
+            }
+            text
+        }
     };
     Some(Source { path, text, added })
 }
 
-/// Decodes UTF-16 after its BOM, lossily; `None` if the decoded text still looks binary (UTF-32).
-fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
-    let text: String = char::decode_utf16(bytes.chunks_exact(2).map(|p| unit([p[0], p[1]])))
+/// Decodes UTF-16 after its BOM, lossily, and says whether the text looks binary (UTF-32).
+///
+/// The BOM or the NULs may lie: a shell runs `\xff\xfe` followed by an ASCII script, which decoded
+/// to Chinese where no rule matches. So a unit that is two ASCII bytes, or one next to a NUL on the
+/// wrong side, gives those characters, and a `\n` byte always ends the line, as it does for git.
+/// Some real characters look like that too (a bullet, a fifth of Chinese): they are garbled in
+/// a snippet, and the ASCII around them still matches.
+fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> (String, bool) {
+    let ascii = |b: u8| matches!(b, b'\t' | b'\n' | b'\r' | b' '..=b'~');
+    let mut units = Vec::with_capacity(bytes.len() / 2);
+    for p in bytes.chunks(2) {
+        let p = [p[0], p.get(1).copied().unwrap_or(0)];
+        let u = unit(p);
+        let [high, low] = u.to_be_bytes();
+        let two_bytes = ascii(high) && (low == 0 || ascii(low)) || high == b'\n' || low == b'\n';
+        if two_bytes && u != u16::from(b'\n') {
+            units.extend(p.into_iter().filter(|&b| b != 0).map(u16::from));
+        } else {
+            units.push(u);
+        }
+    }
+    let mut text: String = char::decode_utf16(units)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
-    (!is_binary(text.as_bytes())).then_some(text)
+    let binary = is_binary(text.as_bytes());
+    text.retain(|c| c != '\0');
+    (text, binary)
 }
 
 /// The byte order of UTF-16 text that has no BOM (what PowerShell 5's `>` and some Windows tools
@@ -516,15 +557,19 @@ const BINARY_MAGIC: &[&[u8]] = &[
 
 /// A known magic number, or more than 1/16 of the first 8 KiB (and more than 64) are control bytes
 /// other than \t \n \x0c \r and ESC. Compressed or random data has ~11% of those and text almost
-/// none, so a stray NUL in a comment, even in a tiny file, no longer hides it. Hundreds of NULs up
-/// front still do, by design.
+/// none, so a stray NUL in a comment, even in a tiny file, no longer hides it. A file with the name
+/// or `#!` line of a script is scanned whatever this says; see [`from_bytes`].
 fn is_binary(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(8192)];
     let control = sample
         .iter()
         .filter(|&&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | 0x0c | b'\r' | 0x1b)) || b == 0x7f)
         .count();
-    control > 64.max(sample.len() / 16) || BINARY_MAGIC.iter().any(|m| bytes.starts_with(m))
+    control > 64.max(sample.len() / 16) || has_binary_magic(bytes)
+}
+
+fn has_binary_magic(bytes: &[u8]) -> bool {
+    BINARY_MAGIC.iter().any(|m| bytes.starts_with(m))
 }
 
 #[cfg(test)]
@@ -834,6 +879,54 @@ mod tests {
         assert!(skipped(
             &[&b"\xff\xfe\0\0"[..], &b"a\0\0\0".repeat(100)].concat()
         ));
+    }
+
+    #[test]
+    fn a_file_named_like_code_is_scanned_whatever_its_bytes_look_like() {
+        let e = Engine::new();
+        let ids = |path: &str, b: &[u8]| {
+            let found = from_bytes(path.into(), b, None).map(|s| e.scan(&s));
+            found.map(|f| f.iter().map(|f| (f.line, f.rule_id)).collect::<Vec<_>>())
+        };
+        let sh = b"\neval \"$cmd\"\n";
+        let hit = Some(vec![(2, "INJ-020")]);
+        // A shell runs all of these: a UTF-16 BOM before ASCII, NULs inside words (also dressed up
+        // as UTF-16), and control characters or NULs in a comment that make the file look binary.
+        assert_eq!(ids("a.sh", &[b"\xff\xfe", &sh[..]].concat()), hit);
+        assert_eq!(ids("a.sh", &[b"\xfe\xff#", &sh[..]].concat()), hit);
+        assert_eq!(ids("a.sh", b"#!/bin/sh\ne\0val \"$c\0md\"\n"), hit);
+        for pad in [&b"\x01"[..], b"\0", b"a\0", b"\0a"] {
+            for shift in [&b"#"[..], b"##"] {
+                let text = [shift, &pad.repeat(6000), &sh[..]].concat();
+                assert_eq!(ids("a.sh", &text), hit, "{pad:?} {shift:?}");
+            }
+        }
+        let script = [b"#!/bin/sh\n#", &b"\x01".repeat(900)[..], &sh[..]].concat();
+        assert_eq!(ids("bin/deploy", &script), Some(vec![(3, "INJ-020")]));
+        let py = [&b"# "[..], &b"\x01".repeat(900), b"\nx = eval(y)\n"].concat();
+        assert_eq!(ids("a.py", &py), Some(vec![(2, "INJ-005")]));
+        // No name or shebang promises code, or a magic number says it is not: still skipped.
+        assert_eq!(ids("a.bin", &py), None);
+        assert_eq!(ids("a.py", &[&b"PK\x03\x04"[..], &py].concat()), None);
+    }
+
+    #[test]
+    fn utf16_with_a_bullet_or_chinese_keeps_its_lines_and_its_ascii() {
+        let text = "# \u{2022} \u{4e2d}\u{6587}\u{4e0a}\u{8bf4} \u{0a05}\r\neval(x)\r\n";
+        for unit in [u16::to_le_bytes, u16::to_be_bytes] {
+            let bytes: Vec<u8> = "\u{feff}"
+                .encode_utf16()
+                .chain(text.encode_utf16())
+                .flat_map(unit)
+                .collect();
+            let src = from_bytes("a.py".into(), &bytes, None).unwrap();
+            // git counts `\n` bytes, and U+0A05 holds one.
+            let line = 1 + bytes.split(|&b| b == b'\n').count() - 2;
+            let found = Engine::new().scan(&src);
+            assert_eq!(found.len(), 1, "{:?}", src.text);
+            assert_eq!((found[0].line, found[0].rule_id), (line, "INJ-005"));
+            assert!(src.text.contains('\u{8bf4}'), "{:?}", src.text);
+        }
     }
 
     #[test]
