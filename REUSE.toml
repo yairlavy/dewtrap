@@ -1,0 +1,14 @@
+# Machine-readable licensing for every file (https://reuse.software). Check with: reuse lint
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Yair Lavy and the dewtrap contributors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+[[annotations]]
+path = "tests/schema/sarif-schema-2.1.0.json"
+precedence = "override"
+SPDX-FileCopyrightText = "OASIS Open"
+SPDX-License-Identifier = "LicenseRef-OASIS-IPR"
