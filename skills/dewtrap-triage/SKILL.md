@@ -41,7 +41,7 @@ Group by what has to be checked, so related findings are read together:
 | Lens | Rule families | The question |
 |---|---|---|
 | Secrets | SEC | Is this a live credential, or a documented example or placeholder? |
-| Data flow | INJ, LLM, WEB, ERR | Does untrusted input reach this sink without a check? |
+| Data flow | INJ, LLM, RAG, WEB, ERR | Does untrusted input reach this sink without a check? |
 | Capability | AGT, MCP, SYS, FS, SH, DEP, CICD, IAC | Does this grant more than the code needs, in a place an attacker can reach? |
 | Memory | MEM | Can the size or the format string come from outside? |
 | Hygiene | LOG, SLOP, PRM, CRY | Is this production code, and does it matter here? |

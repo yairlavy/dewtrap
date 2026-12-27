@@ -47,6 +47,7 @@ For each finding:
 - **SEC** (secret): replace the literal with an environment variable or the project's existing config/secret loader. Add the variable name (no value) to `.env.example` if the project has one. Tell the user the secret must be **rotated**; deleting it from the code does not un-leak it if it was ever committed or pushed. Never print the secret.
 - **INJ**: use parameterized queries, argument arrays instead of shell strings, path normalization plus an allowlisted root, output encoding for HTML, URL allowlists for SSRF, safe loaders for deserialization.
 - **LLM**: treat model output as untrusted input. Validate it against a schema before use; never pass it to `eval`, a shell, SQL, or raw HTML. Pin the model to a dated version. Set `max_tokens` and a timeout.
+- **RAG**: take the tenant from the session, pass filter values as parameters, build stored IDs and cache keys from a stable hash that includes tenant and model, and never store a failed embedding.
 - **AGT**: narrow the tool's scope (allowlisted commands, paths, hosts), require human confirmation for destructive actions, drop permissions the agent does not use.
 - **PRM**: remove hidden or bidirectional Unicode; keep user content in its own message or delimited block, never concatenated into the system prompt.
 - **CICD**: pin actions to a full commit SHA with a `# vX.Y.Z` comment; replace `pull_request_target` with `pull_request` unless the workflow truly needs secrets for forks; set `permissions:` to the minimum per job; move `${{ github.event.* }}` out of `run:` into `env:`.

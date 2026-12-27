@@ -1,6 +1,7 @@
 //! The scan engine: one `RegexSet` pass per file finds which rules can match at all, then only those
 //! rules run line by line. Files are scanned in parallel with rayon.
 
+use crate::flow::Flow;
 use crate::rules::{RULES, Rule, Scope, Severity};
 use crate::suppress::{self, Day};
 use rayon::prelude::*;
@@ -166,6 +167,16 @@ impl Engine {
             candidates.sort_unstable();
             candidates.dedup();
         }
+        let mut flow = Flow::of(&scope_path, &src.text);
+        let flow_rules = flow
+            .as_ref()
+            .map_or_else(Vec::new, |_| Flow::rules(&scope_path));
+        // Rules that only a followed variable can bring in; they are not asked about plain lines.
+        let plain_candidates = candidates.len();
+        candidates.extend(flow_rules.iter().filter(|&i| ids.contains(i)));
+        candidates[plain_candidates..].sort_unstable();
+        let mut seen = std::collections::HashSet::new();
+        candidates.retain(|i| seen.insert(*i));
         if candidates.is_empty() {
             return Vec::new();
         }
@@ -188,10 +199,12 @@ impl Engine {
         // The whole-file part of an autofix guard, asked once per rule, not once per finding.
         let mut fix_allowed: Vec<(&str, bool)> = Vec::new();
         // Counted apart, so what a reader's view adds never uses up the cap of the plain lines.
-        let mut counts = vec![[0; 2]; candidates.len()];
+        let mut counts = vec![[0; 3]; candidates.len()];
         let mut out = Vec::new();
         for (n, line) in src.text.lines().enumerate() {
             let line_no = n + 1;
+            // Every line, also those a diff did not add: they say where a variable came from.
+            let followed = flow.as_mut().and_then(|f| f.step(line));
             if let Some(added) = added {
                 while added.get(next).is_some_and(|r| r.1 < line_no) {
                     next += 1;
@@ -205,7 +218,15 @@ impl Engine {
                 let rule = &RULES[i];
                 // The line as it is, then what a reader's views of it add. Never instead: a call
                 // can span U+2028 inside a string, and a comment in one part must not hide another.
-                let plain = self.hit(i, line);
+                let plain = (c < plain_candidates).then(|| self.hit(i, line)).flatten();
+                // Reported where the variable stands, in the line as it was written.
+                let through = followed
+                    .as_ref()
+                    .filter(|_| plain.is_none() && flow_rules.contains(&i))
+                    .filter(|(text, ..)| self.hit(i, text).is_some())
+                    .map(|&(_, start, end)| {
+                        (line, start, end, line[..start].chars().count() + 1, 2)
+                    });
                 let extra = views.iter().filter_map(|v| {
                     let known = plain.as_ref().is_some_and(|(start, _)| v.covers(*start));
                     let (start, end) = self.hit(i, &v.text).filter(|_| !known)?;
@@ -215,7 +236,9 @@ impl Engine {
                     let column = line[..start].chars().count() + 1;
                     (line, start, end, column, 0)
                 });
-                for (text, start, end, column, kind) in plain.into_iter().chain(extra) {
+                for (text, start, end, column, kind) in
+                    plain.into_iter().chain(extra).chain(through)
+                {
                     counts[c][kind] += 1;
                     if counts[c][kind] == MAX_FINDINGS_PER_RULE + 1 {
                         eprintln!(

@@ -306,6 +306,35 @@ were:
 - **By design.** `eval` in build and helper shell scripts, an agent-tool emulator test that calls
   `eval`.
 
+## Labelled public datasets
+
+Measured on 2026-12-28 with `python3 -I bench/labelled.py <binary> <data>`, before and after the
+AI-engineering rules and the in-function data flow (139 and 185 rules). The labels are the datasets'
+own. Commits: BenchmarkPython `f1291485808b`, SecurityEval `6f4fb70f782c`, semgrep-rules `bcee624f7732`.
+
+| Dataset | Found before | Found now | Safe cases flagged before | now |
+|---|---|---|---|---|
+| SecurityEval (insecure Python, 121 files) **tuned on** | 34 | 60 | no safe cases | |
+| semgrep-rules `ai` (143 flaws, 145 safe) **tuned on** | 20 | 32 | 8 | 8 |
+| semgrep-rules `python/flask/security` (205, 103) | 68 | 94 | 15 | 16 |
+| semgrep-rules `python/django/security` (202, 90) | 44 | 74 | 14 | 18 |
+| semgrep-rules `python/lang/security` (417, 294) | 123 | 126 | 35 | 35 |
+| semgrep-rules `javascript/express/security` (149, 96) | 24 | 44 | 14 | 24 |
+| semgrep-rules `javascript/lang/security` (83, 82) | 13 | 14 | 4 | 6 |
+| OWASP BenchmarkPython 0.1 (452, 778) | 77 | 137 | 87 | 209 |
+
+How to read it:
+
+- **Tuned on** means the misses were read while writing the rules, so those two rows flatter the
+  result. The others were not used to write rules, except OWASP, where a few cases were read.
+- **OWASP is the weak spot.** Its score (found rate minus false-alarm rate) went from +0.06 to
+  +0.03. The benchmark pairs each flaw with a twin that differs only in how the value travels: through a
+  dict, a list or a condition that is always false. dewtrap does not follow those, so the XPath and LDAP
+  rules flag both twins. No finding of either rule appeared in nine real repositories.
+- Many semgrep labels ask for something dewtrap does not check, such as a missing `max_tokens`,
+  moderation call or `try`.
+- A hit counts when any finding lands within four lines below a label, for any rule.
+
 ## Not measured
 
 - **Opengrep:** no PyPI package, and GitHub release downloads were blocked by the benchmark

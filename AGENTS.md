@@ -10,6 +10,7 @@ dewtrap is a fast, fully local security and code-quality scanner written in Rust
 |---|---|
 | `src/rules.rs` | Every rule: ID, severity, scope, regex, optional `unless` and `validate`, message, why, fix, and bad/good examples |
 | `src/scan.rs` | The engine: one RegexSet per file kind, then per-line matching, suppression, fingerprints |
+| `src/flow.rs` | Follows a value through the variables of one function, so request data, model output and tool arguments reach the rules one line later |
 | `src/git.rs` | Staged and diff modes: added line ranges and blob content from git |
 | `src/report.rs` | text, JSON, SARIF 2.1.0 and Markdown fix plan |
 | `src/main.rs` | CLI (clap), file walking, hook install |

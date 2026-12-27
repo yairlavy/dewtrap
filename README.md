@@ -14,7 +14,7 @@
   <a href="#coding-agents"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Gemini CLI supported" src="https://img.shields.io/badge/Gemini%20CLI-supported-8A2BE2"></a>
-  <a href="#rules"><img alt="139 rules" src="https://img.shields.io/badge/rules-139-informational"></a>
+  <a href="#rules"><img alt="185 rules" src="https://img.shields.io/badge/rules-185-informational"></a>
 </p>
 
 **Catch the bugs AI-era code ships with, before they land.** dewtrap finds prompt injection, unsafe LLM output handling, over-privileged agents, leaked secrets, AI slop and dead code.
@@ -265,6 +265,9 @@ The extension in [`editors/vscode/`](editors/vscode/) shows findings in the Prob
 | `INJ-027` | P1 | SQL string built into a variable |
 | `INJ-028` | P2 | User string used as a format template |
 | `INJ-029` | P3 | Standard-library XML parser on possibly untrusted input |
+| `INJ-030` | P1 | XPath query built with string formatting |
+| `INJ-031` | P1 | LDAP filter built with string formatting |
+| `INJ-032` | P1 | Request value sent back as HTML (reflected XSS) |
 | `WEB-001` | P2 | TLS certificate check disabled |
 | `WEB-002` | P3 | Debug mode enabled |
 | `WEB-003` | P1 | Password hashed with a fast hash |
@@ -303,6 +306,7 @@ The extension in [`editors/vscode/`](editors/vscode/) shows findings in the Prob
 | `CRY-004` | P2 | Digest truncated or compared with == |
 | `CRY-005` | P2 | Textbook RSA with raw pow() |
 | `CRY-006` | P1 | RSA/DH key of 1024 bits or less, or e=3 |
+| `CRY-007` | P2 | Password hashed with a fixed salt |
 | `SYS-001` | P1 | setuid/setgid bit set with chmod |
 | `SYS-002` | P1 | setuid/setgid bit set with os.chmod |
 | `SYS-003` | P2 | Passwordless sudo for every command |
@@ -328,12 +332,50 @@ The extension in [`editors/vscode/`](editors/vscode/) shows findings in the Prob
 | `LLM-005` | P3 | Model pinned to a moving alias |
 | `LLM-006` | P3 | Model output parsed as JSON without a schema |
 | `LLM-007` | P2 | Model loaded with trust_remote_code=True |
+| `LLM-008` | P2 | LLM client created in the browser with an API key |
+| `LLM-009` | P2 | Model endpoint reached over plain HTTP |
+| `LLM-010` | P1 | Model endpoint taken from the request |
+| `LLM-011` | P2 | Caller supplies the system prompt, the message list or a message role |
+| `LLM-012` | P2 | Secret placed in a prompt |
+| `LLM-013` | P3 | temperature and top_p set together |
+| `LLM-014` | P3 | Model safety filter turned off |
+| `LLM-015` | P3 | Token count guessed from the character count |
+| `LLM-016` | P2 | Call removed from the OpenAI SDK in version 1.0 |
+| `LLM-017` | P3 | Model that the provider has shut down |
+| `LLM-018` | P3 | Retry with no limit |
+| `LLM-019` | P2 | LangChain option that lets a template or stored object reach code or secrets |
+| `LLM-020` | P3 | Model client with its timeout turned off |
+| `RAG-001` | P2 | Chunk overlap is not smaller than the chunk size |
+| `RAG-002` | P1 | Tenant, namespace or collection taken from the request |
+| `RAG-003` | P2 | Vector-store filter built from a string |
+| `RAG-004` | P2 | Python's hash() used as a stored key or document ID |
+| `RAG-005` | P3 | Vector collection deleted and rebuilt on load |
+| `RAG-006` | P2 | Vector database open to anonymous access |
+| `RAG-007` | P3 | Random IDs given to indexed chunks |
+| `RAG-008` | P3 | Text cut before it is embedded |
+| `RAG-009` | P3 | Zero vector returned in place of an embedding |
+| `RAG-010` | P3 | Model answer cached by the prompt alone |
+| `RAG-011` | P3 | One semantic cache for the whole process |
 | `AGT-001` | P1 | Agent given a shell or code-execution tool |
 | `AGT-002` | P1 | Agent runs with permission checks turned off |
 | `AGT-003` | P2 | Agent or tool flag that allows dangerous actions |
+| `AGT-004` | P1 | Model picks which function runs by name lookup |
+| `AGT-005` | P1 | Tool-call argument run as code or as a command |
+| `AGT-006` | P2 | Tool fetches a URL that the model chose |
+| `AGT-007` | P2 | Tool opens a path that the model chose |
+| `AGT-008` | P1 | Tool runs SQL that the model wrote |
+| `AGT-009` | P2 | Model-written code runs on the host |
+| `AGT-010` | P1 | Agent sandbox allows imports that defeat it |
+| `AGT-011` | P3 | Agent loop with no real step limit |
+| `AGT-012` | P2 | Agent sandbox open to every host |
+| `AGT-013` | P1 | Agent sandbox can reach a daemon outside it |
+| `AGT-014` | P1 | All of the host's environment secrets passed into the sandbox |
+| `AGT-015` | P2 | Editor task that runs when the folder is opened |
+| `AGT-016` | P2 | Coding agent may run any shell command without asking |
 | `PRM-001` | P0 | Hidden bidirectional, tag or variation-selector Unicode character |
 | `PRM-002` | P2 | Zero-width or invisible character |
 | `PRM-003` | P1 | Python source written so that it reads as something else |
+| `PRM-004` | P2 | Text that tells an AI agent to drop its instructions or hide what it does |
 | `CICD-001` | P2 | Action not pinned to a commit SHA |
 | `CICD-002` | P2 | pull_request_target trigger |
 | `CICD-003` | P1 | Workflow token has write-all permissions |
@@ -361,6 +403,10 @@ The extension in [`editors/vscode/`](editors/vscode/) shows findings in the Prob
 | `MCP-001` | P3 | Unpinned package started with npx -y |
 | `MCP-002` | P3 | MCP server started through a shell |
 | `MCP-003` | P2 | Every MCP server in a project's .mcp.json is trusted automatically |
+| `MCP-004` | P3 | Remote MCP server called without approval |
+| `MCP-005` | P2 | MCP server listens on every network interface |
+| `MCP-006` | P1 | MCP protection against web pages turned off |
+| `MCP-007` | P3 | Caller's token forwarded to another service |
 | `DEP-001` | P3 | Package installed from a URL or git ref without a pinned commit or hash |
 | `DEP-002` | P2 | Package registry used without TLS verification |
 
