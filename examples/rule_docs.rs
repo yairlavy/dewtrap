@@ -34,6 +34,11 @@ const FAMILIES: &[(&str, &str, &str)] = &[
         "Model output reaching eval, SQL or HTML, and untrusted text in system prompts.",
     ),
     (
+        "RAG",
+        "Retrieval, embeddings and caches",
+        "Vector stores, chunking, embedding and cache keys that leak, poison or silently lose data.",
+    ),
+    (
         "AGT",
         "Agents and tools",
         "Agents given shell tools or running with permission checks turned off.",

@@ -72,6 +72,33 @@ fn staged_mode_reports_only_added_lines_and_sets_exit_code() {
     assert_eq!(ids, ["INJ-003"]); // the old eval on line 1 is not part of this change
 }
 
+/// A value is followed through a variable from a line the change did not touch, the finding stands
+/// on the added line, and a suppression there still works.
+#[test]
+fn a_followed_variable_is_reported_on_the_added_line_only() {
+    let dir = repo("flow");
+    let source = "def f():\n    path = request.args[\"p\"]\n    old = open(path)\n";
+    std::fs::write(dir.join("app.py"), source).unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "init"]);
+
+    let findings = |line: &str| {
+        std::fs::write(dir.join("app.py"), format!("{source}{line}\n")).unwrap();
+        git(&dir, &["add", "."]);
+        let out = dewtrap(&dir, &["scan", "--staged", "--format", "json"]);
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == "INJ-010")
+            .map(|f| (f["line"].as_u64().unwrap(), f["column"].as_u64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(findings("    new = open(path)"), [(4, 16)]);
+    assert!(findings("    new = open(path)  # dewtrap:ignore INJ-010 reason=test").is_empty());
+}
+
 #[test]
 fn diff_mode_and_fail_on_threshold() {
     let dir = repo("diff");

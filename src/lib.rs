@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod fix;
+mod flow;
 pub mod git;
 pub mod report;
 pub mod rules;

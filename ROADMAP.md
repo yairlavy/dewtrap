@@ -12,7 +12,7 @@ Done since the last edit of this file: the cross-mode test, the fuzz targets for
 ## Next
 
 - **Structure-aware rules (tree-sitter):** parse Python, JS/TS, Rust, Go and C so rules can see functions, calls and arguments instead of lines. This unlocks the code-quality families: naming, missing documentation, magic numbers, function length and complexity, layering rules, and object-oriented design smells.
-- **Data flow inside a file (taint):** sources (request data, model output, command-line input) to sinks (SQL, shell, HTML, file paths), with sanitizers.
+- **Data flow inside a file (taint):** a first version follows variables line by line (`src/flow.rs`). Next: containers, conditions, calls over several lines and other functions, on a syntax tree.
 - **Accuracy you can see:** a labeled corpus and per-rule precision and recall published with each release; differential runs against other scanners.
 - **Fixes:** `--fix` for rules whose fix is mechanical and safe (`yaml.load` to `safe_load`, pinning an Action to a SHA), shown as a diff first.
 - **More places to run:** an HTML report, inline pull request comments, Homebrew, npm and pip packages, a Docker image.

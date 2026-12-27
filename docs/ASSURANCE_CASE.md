@@ -77,6 +77,7 @@ Scanning a repository with dewtrap does not run code from that repository, does 
 | The diff printed by `--fix` leaks a secret | Every line it shows is checked against the secret rules, whatever the findings say; the body of a private key is left out | `fix_diff_shows_no_secret_and_starts_no_workflow_command` |
 | The Action's source build runs a program from the pull request (`rust-toolchain.toml` with `path`) | The build runs in `RUNNER_TEMP` | `action-test.yml` (hostile checkout step) |
 | A push of another branch than the checked-out one is not scanned | The pre-push hook reads the refs that git gives it | `pre_push_hook_says_when_it_has_nothing_to_compare_with` |
+| A file with very many variables or one huge line makes data flow slow | At most 64 variables are followed; lines over 2,000 bytes are left out of it and still get every plain rule | `many_variables_and_long_lines_stay_cheap` |
 | Unsafe Rust | `#![forbid(unsafe_code)]` in the crate | The compiler |
 | Supply chain of dewtrap itself | All Actions pinned to commit SHAs, Dependabot, cargo-deny, OpenSSF Scorecard, release archives with SHA-256 and signed build provenance | `.github/workflows/`, `deny.toml` |
 
