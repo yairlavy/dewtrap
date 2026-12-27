@@ -1,4 +1,5 @@
 target/
+__pycache__/
 
 # Shared Claude Code setup for people working ON dewtrap lives in .claude/ (see .claude/README.md).
 # Personal overrides stay local.
