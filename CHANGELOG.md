@@ -4,6 +4,8 @@ All notable changes to dewtrap are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 First public release: a fast, fully local security and code-quality scanner for code that calls LLMs, runs agents and builds prompts. One Rust binary that never opens a network connection and never runs the code it scans.
 
 ### Added
@@ -88,4 +90,5 @@ dewtrap treats everything in a scanned repository as hostile. Hardening done bef
 - Every report escapes the characters that Unicode marks as invisible or that reorder text (tags, variation selectors except U+FE0F, zero-width and bidi characters, Hangul fillers), `##[command]` and a leading `::command::`, which the GitHub runner acts on. The diff that `--fix` prints leaves out every line that a secret rule matches, suppressed or not, and the body of private keys.
 - The GitHub Action builds the scanner outside the checkout, where a pull request's `rust-toolchain.toml` could name its own `cargo`, and stops workflow commands while it prints the scan.
 
-[Unreleased]: https://github.com/yairlavy/dewtrap/commits/main
+[Unreleased]: https://github.com/yairlavy/dewtrap/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/yairlavy/dewtrap/releases/tag/v0.1.0

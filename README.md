@@ -104,7 +104,7 @@ This installs a `pre-commit` hook running `dewtrap scan --staged` and a `pre-pus
 ```yaml
 repos:
   - repo: https://github.com/yairlavy/dewtrap
-    rev: main
+    rev: v0.1.0
     hooks:
       - id: dewtrap
 ```
@@ -144,7 +144,7 @@ jobs:
 | `summary` | `true` | Write the Markdown report to the job summary |
 | `working-directory` | `.` | Directory to scan; report paths stay relative to the repository root |
 
-Outputs: `exit-code` (`0` or `1`), `markdown-file`, `sarif-file`. Runs on Linux, macOS and Windows runners. Until the first release is published the action builds dewtrap from source with `cargo`, which takes a few minutes and needs Rust on the runner (GitHub-hosted runners have it).
+Outputs: `exit-code` (`0` or `1`), `markdown-file`, `sarif-file`. Runs on Linux, macOS and Windows runners. If you pin a commit whose version has no release, the action builds dewtrap from source with `cargo`, which takes a few minutes and needs Rust on the runner (GitHub-hosted runners have it).
 
 ### Existing repos: baseline
 
