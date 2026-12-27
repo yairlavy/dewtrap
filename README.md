@@ -8,9 +8,6 @@
   <a href="https://deepwiki.com/yairlavy/dewtrap"><img alt="Ask DeepWiki" src="https://deepwiki.com/badge.svg"></a>
 </p>
 <p align="center">
-  <img alt="Linux supported" src="https://img.shields.io/badge/Linux-supported-2ea44f?logo=linux&logoColor=white">
-  <img alt="macOS supported" src="https://img.shields.io/badge/macOS-supported-2ea44f?logo=apple&logoColor=white">
-  <img alt="Windows supported" src="https://img.shields.io/badge/Windows-supported-2ea44f?logo=windows&logoColor=white">
   <a href="#coding-agents"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude%20Code-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8A2BE2"></a>
   <a href="#coding-agents"><img alt="Gemini CLI supported" src="https://img.shields.io/badge/Gemini%20CLI-supported-8A2BE2"></a>
@@ -21,10 +18,14 @@
 One Rust binary: offline, deterministic, and fast enough to run on every commit.
 Findings go to your terminal, to GitHub code scanning as SARIF, or into a fix plan an AI coding agent can turn into a PR.
 
-- **Local.** One static binary. It never opens a network connection and never runs the code it scans.
+- **Local.** One static binary for Linux, macOS and Windows. It never opens a network connection and never runs the code it scans.
 - **Diff-aware.** In a hook it reads only what you are committing or pushing, and reports only the lines you added.
 - **Fast.** One regex-set pass per file, all files in parallel. A full scan of [LangChain](https://github.com/langchain-ai/langchain) (3,314 files, 438K lines of Python) takes about 0.13 s on 2 cores.
 - **Built for AI code.** Rules for LLM output reaching `eval`/SQL/HTML, user text in system prompts, agents with shell tools or disabled permission checks, hidden Unicode in prompt and rules files, and GitHub Actions script injection.
+
+<p align="center">
+  <img alt="Terminal recording: dewtrap scan finds model output passed to eval and a shell command built from data, then dewtrap explain shows why it matters" src="https://raw.githubusercontent.com/yairlavy/dewtrap/main/docs/assets/demo.gif" width="800">
+</p>
 
 ## Quickstart
 
@@ -407,7 +408,7 @@ Licensed under either of
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
 - MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
 
-at your option.
+at your option. Every file's license is recorded in [REUSE.toml](REUSE.toml), following the [REUSE specification](https://reuse.software).
 
 ### Contribution
 

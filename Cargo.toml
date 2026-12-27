@@ -31,6 +31,8 @@ exclude = [
     "CONTRIBUTING.md",
     "GEMINI.md",
     "GOVERNANCE.md",
+    "LICENSES/",
+    "REUSE.toml",
     "ROADMAP.md",
     "action.yml",
     "commands/",
