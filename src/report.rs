@@ -251,8 +251,8 @@ pub fn sarif(findings: &[Finding]) -> String {
                 "shortDescription": { "text": r.message },
                 "fullDescription": { "text": r.why },
                 "help": { "text": r.fix },
-                // The rule's page on the docs site, written by examples/rule_docs.rs.
-                "helpUri": format!("https://yairlavy.github.io/dewtrap/rules/{}/", r.id),
+                // shortcut: the rule table in the README; a page per rule once the site in site/ is online.
+                "helpUri": "https://github.com/yairlavy/dewtrap#rules",
                 "defaultConfiguration": { "level": level(r.severity) },
                 "properties": {
                     "severity": format!("{:?}", r.severity),

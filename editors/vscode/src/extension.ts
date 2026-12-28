@@ -1,7 +1,7 @@
 import * as os from 'node:os';
 import * as vscode from 'vscode';
 import { canSuppress, cleanReason, suppression } from './comments';
-import { clean, docsUrl, isRuleId, level, parseReport, Severity } from './findings';
+import { clean, DOCS_URL, isRuleId, level, parseReport, Severity } from './findings';
 import { resolveExecutable, run } from './process';
 
 const TIMEOUT_MS = 120_000;
@@ -135,7 +135,7 @@ async function scan(folder: vscode.WorkspaceFolder): Promise<void> {
         LEVEL[level(f.severity)],
       );
       d.source = 'dewtrap';
-      d.code = { value: f.ruleId, target: vscode.Uri.parse(docsUrl(f.ruleId)) };
+      d.code = { value: f.ruleId, target: vscode.Uri.parse(DOCS_URL) };
       entry.list.push(d);
     }
     shown.get(key)?.forEach((u) => diagnostics.delete(u));
@@ -225,7 +225,7 @@ async function explain(): Promise<void> {
     const r = await run(bin, ['explain', '--', id], { cwd: os.tmpdir(), timeoutMs: 10_000, maxBytes: 1024 * 1024 });
     output.clear();
     output.appendLine(r.code === 0 ? r.stdout : r.stderr);
-    output.appendLine(`Docs: ${docsUrl(id)}`);
+    output.appendLine(`Docs: ${DOCS_URL}`);
     output.show(true);
   } catch (e) {
     problem(`dewtrap: cannot explain ${id}: ${e instanceof Error ? e.message : String(e)}`);

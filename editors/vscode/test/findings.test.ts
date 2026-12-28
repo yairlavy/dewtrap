@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { clean, docsUrl, isRuleId, level, parseReport } from '../src/findings';
+import { clean, isRuleId, level, parseReport } from '../src/findings';
 
 // out/test/ -> repo root; the golden file is the CLI's real JSON output.
 const golden = readFileSync(path.join(__dirname, '..', '..', '..', '..', 'tests', 'golden', 'findings.json'), 'utf8');
@@ -80,10 +80,9 @@ test('control and bidi characters never reach the message', () => {
   assert.equal(clean(undefined), '');
 });
 
-test('rule IDs and docs URLs', () => {
+test('rule IDs', () => {
   assert.ok(isRuleId('CICD-004'));
   for (const bad of ['inj-005', 'INJ-', '-005', 'INJ-005 ', 'INJ-005\n', '../X-1', 5, undefined]) {
     assert.ok(!isRuleId(bad), String(bad));
   }
-  assert.equal(docsUrl('SEC-001'), 'https://yairlavy.github.io/dewtrap/rules/SEC-001/');
 });
