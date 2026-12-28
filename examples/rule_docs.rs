@@ -334,27 +334,16 @@ fn all_rules_page() -> String {
 mod tests {
     use super::*;
 
-    /// Where the site is published; SARIF `helpUri` must start with it.
-    const SITE: &str = "https://yairlavy.github.io/dewtrap/";
-
     #[test]
-    fn writes_a_page_for_every_rule_at_its_sarif_help_uri() {
+    fn writes_a_page_for_every_rule() {
         let dir = std::env::temp_dir().join(format!("dewtrap-rule-docs-{}", std::process::id()));
         write_docs(&dir).unwrap();
-        let sarif: serde_json::Value = serde_json::from_str(&dewtrap::report::sarif(&[])).unwrap();
-        let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
-            .as_array()
-            .unwrap();
-        assert_eq!(rules.len(), RULES.len());
-        for r in rules {
-            let uri = r["helpUri"].as_str().unwrap();
-            let id = uri
-                .strip_prefix(SITE)
-                .and_then(|p| p.strip_prefix("rules/"))
-                .and_then(|p| p.strip_suffix('/'))
-                .unwrap_or_else(|| panic!("unexpected helpUri {uri}"));
-            assert_eq!(id, r["id"], "{uri}");
-            assert!(dir.join(format!("{id}.md")).is_file(), "no page for {uri}");
+        for r in RULES {
+            assert!(
+                dir.join(format!("{}.md", r.id)).is_file(),
+                "no page for {}",
+                r.id
+            );
         }
 
         let page = std::fs::read_to_string(dir.join("SEC-001.md")).unwrap();

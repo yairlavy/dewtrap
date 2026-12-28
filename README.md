@@ -434,7 +434,7 @@ Rules are line-level regexes today. The [design doc](https://claude.ai/artifact/
 
 ## Docs
 
-- [Documentation site](https://yairlavy.github.io/dewtrap/): installation, usage, integrations, the security model, and a page for every rule
+- [site/docs](site/docs/): installation, usage, integrations and the security model; `dewtrap explain RULE-ID` prints everything about one rule
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md): speed, precision and recall, with the scripts to reproduce them
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test, branches, commits, PRs
 - [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md): Rust standards for this repo

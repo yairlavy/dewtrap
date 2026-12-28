@@ -10,7 +10,7 @@ Shows findings from [dewtrap](https://github.com/yairlavy/dewtrap), the fast, fu
 
 - Scans each workspace folder with `dewtrap scan --format json` when the workspace opens and after every save (debounced), and shows each finding on its line.
 - Severity: P0 and P1 are errors, P2 warnings, P3 information.
-- The rule ID on each problem links to its page at `https://yairlavy.github.io/dewtrap/rules/<ID>/`.
+- The rule ID on each problem links to the [rule table](https://github.com/yairlavy/dewtrap#rules).
 - Quick fix **Suppress RULE-ID with a reason** asks for a reason and appends `dewtrap:ignore RULE-ID reason="..."` to the line, in the comment syntax of the file's language (`#`, `//`, `--`, `<!-- -->`, `/* */`). It is not offered for JSON, `.env` or `.properties` files, where a trailing comment is not safe.
 - Commands: **dewtrap: Scan workspace** and **dewtrap: Explain rule** (prints `dewtrap explain` for the rule under the cursor or one you type).
 

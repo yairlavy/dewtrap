@@ -135,7 +135,7 @@
               "help": {
                 "text": "Revoke the key, move it to a secret store or environment variable, and purge it from history."
               },
-              "helpUri": "https://yairlavy.github.io/dewtrap/rules/SEC-001/",
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "SEC-001",
               "properties": {
                 "precision": "medium",
@@ -160,7 +160,7 @@
               "help": {
                 "text": "Parse instead of evaluating: json.loads or ast.literal_eval."
               },
-              "helpUri": "https://yairlavy.github.io/dewtrap/rules/INJ-005/",
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "INJ-005",
               "properties": {
                 "precision": "medium",
@@ -185,7 +185,7 @@
               "help": {
                 "text": "Use textContent, or sanitize with DOMPurify first."
               },
-              "helpUri": "https://yairlavy.github.io/dewtrap/rules/INJ-009/",
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "INJ-009",
               "properties": {
                 "precision": "medium",
@@ -210,7 +210,7 @@
               "help": {
                 "text": "Pass values as arguments: logger.info(\"user %s logged in\", user)."
               },
-              "helpUri": "https://yairlavy.github.io/dewtrap/rules/LOG-001/",
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "LOG-001",
               "properties": {
                 "precision": "medium",
@@ -234,7 +234,7 @@
               "help": {
                 "text": "Finish it, or link an issue: TODO(#123)."
               },
-              "helpUri": "https://yairlavy.github.io/dewtrap/rules/SLOP-001/",
+              "helpUri": "https://github.com/yairlavy/dewtrap#rules",
               "id": "SLOP-001",
               "properties": {
                 "precision": "medium",

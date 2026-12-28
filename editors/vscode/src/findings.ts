@@ -28,9 +28,7 @@ export function isRuleId(id: unknown): id is string {
   return typeof id === 'string' && RULE_ID.test(id);
 }
 
-export function docsUrl(ruleId: string): string {
-  return `https://yairlavy.github.io/dewtrap/rules/${ruleId}/`;
-}
+export const DOCS_URL = 'https://github.com/yairlavy/dewtrap#rules';
 
 export function level(s: Severity): Level {
   return s === 'P0' || s === 'P1' ? 'error' : s === 'P2' ? 'warning' : 'information';
